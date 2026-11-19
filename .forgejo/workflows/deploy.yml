@@ -1,0 +1,27 @@
+# Manual deploy to the Lightsail box (Actions > deploy > Run workflow).
+# Port of GitLab's deploy_lightsail job, which never ran there because its
+# secrets were never set. Needs secrets SSH_PRIVATE_KEY, SSH_KNOWN_HOSTS,
+# DEPLOY_USER, DEPLOY_HOST; without them it exits with a note.
+name: deploy
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy_lightsail:
+    runs-on: host
+    steps:
+      - name: deploy
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          for v in SSH_PRIVATE_KEY SSH_KNOWN_HOSTS DEPLOY_USER DEPLOY_HOST; do
+            [ -n "${!v}" ] || { echo "secret $v is not set: nothing deployed. Add the four deploy secrets to peach/tregocon to enable this."; exit 0; }
+          done
+          D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$D/key"; chmod 600 "$D/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$D/known_hosts"
+          ssh -i "$D/key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$D/known_hosts" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd /opt/tregocon && git pull origin main && docker compose -f docker-compose.prod.yml --env-file .env up -d --build"
