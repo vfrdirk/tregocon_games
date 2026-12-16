@@ -11,15 +11,25 @@ from . import meals
 from . import games
 from . import config
 
-app = FastAPI(title="TregoCon API", version="0.8.0")
+import os
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # sandbox; restrict to play.tregocon.games later
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# API docs list every endpoint (admin ones too): on for local dev, off in prod.
+_docs = os.environ.get("ENABLE_API_DOCS", "true").lower() == "true"
+app = FastAPI(title="TregoCon API", version="0.8.0",
+              docs_url="/docs" if _docs else None, redoc_url=None,
+              openapi_url="/openapi.json" if _docs else None)
+
+# The SPA is served from the same origin, so CORS only matters for other
+# sites: allow just the site itself (PUBLIC_URL), never "*" with credentials.
+_origins = [o.strip().rstrip("/") for o in os.environ.get("PUBLIC_URL", "").split(",") if o.strip()]
+if _origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Content-Type"],
+    )
 
 app.include_router(auth.router)
 app.include_router(lodging.router)

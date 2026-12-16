@@ -180,9 +180,9 @@ class RoomUpdate(BaseModel):
     notes: str = None
 
 
-# ---------- public availability ----------
+# ---------- availability (members only: it shows who is away which nights) ----------
 @router.get("/availability")
-def availability(db: DBSession = Depends(get_db)):
+def availability(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     ev = active_event(db)
     if not ev:
         return {"event": None}

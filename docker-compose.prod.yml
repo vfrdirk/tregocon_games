@@ -26,6 +26,11 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       PUBLIC_URL: ${PUBLIC_URL}
       ACME_EMAIL: ${ACME_EMAIL}
+      # Where new-registration alerts go; falls back to ACME_EMAIL when unset.
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      # HTTPS-only session cookie and no public API docs in production.
+      SECURE_COOKIE: "true"
+      ENABLE_API_DOCS: "false"
       SES_REGION: ${SES_REGION}
       SES_FROM_EMAIL: ${SES_FROM_EMAIL}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
