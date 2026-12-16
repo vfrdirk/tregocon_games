@@ -260,7 +260,10 @@ def headcount_text(db: DBSession, ev: Event) -> str:
         n = sum(eaters(r) for r in rows)
         vols = [v.get("dish") or v.get("name") for v in json.loads(m.volunteers or "[]") if v.get("dish") or v.get("name")]
         lines.append(f"\u2022 {meal_label(m)}: **{n}**" + (f" (bringing: {', '.join(vols)})" if vols else ""))
-    lines.append("Counts change until the meal; ask an organizer for the full list of names.")
+    days = (ev.event_start.date() - _now_local().date()).days if ev.event_start else None
+    if days is not None and days > 0:
+        lines.append(f"{days} day{'s' if days != 1 else ''} until the weekend. Counts can still change until sign-ups close; "
+                     "ask an organizer for the list of names.")
     return "\n".join(lines)
 
 
@@ -298,9 +301,28 @@ def admin_meal_eaters(user: User = Depends(get_current_user), db: DBSession = De
     return {"meals": out}
 
 
+# Cooks shop and prep before the weekend; once everyone is at the lodge the
+# posts stop. Weekly (Mondays) from HEADCOUNT_WEEKS_BEFORE weeks out, then
+# daily for the last HEADCOUNT_DAILY_DAYS days before the event starts.
+HEADCOUNT_WEEKS_BEFORE = int(os.environ.get("HEADCOUNT_WEEKS_BEFORE", "4"))
+HEADCOUNT_DAILY_DAYS = int(os.environ.get("HEADCOUNT_DAILY_DAYS", "4"))
+
+
+def headcount_due(ev: Event, today) -> bool:
+    if not ev or not ev.event_start:
+        return False
+    start = ev.event_start.date()
+    days_left = (start - today).days
+    if days_left <= 0:  # the event has started (or is over): no more posts
+        return False
+    if days_left <= HEADCOUNT_DAILY_DAYS:
+        return True
+    return days_left <= HEADCOUNT_WEEKS_BEFORE * 7 and today.weekday() == 0  # Mondays
+
+
 def _headcount_loop(session_factory):
-    """Once a day at HEADCOUNT_HOUR (event time zone), from 2 days before the
-    event through its last day, post headcounts to the cooks' Discord channel."""
+    """At HEADCOUNT_HOUR (event time zone) on scheduled days, post headcounts
+    to the cooks' Discord channel."""
     while True:
         try:
             now = _now_local()
@@ -309,13 +331,11 @@ def _headcount_loop(session_factory):
                 try:
                     ev = active_event(db)
                     today = now.date()
-                    if (ev and ev.event_start and ev.event_end
-                            and ev.event_start.date() - timedelta(days=2) <= today <= ev.event_end.date()
-                            and ev.last_headcount_post != today.isoformat()):
+                    if headcount_due(ev, today) and ev.last_headcount_post != today.isoformat():
                         ev.last_headcount_post = today.isoformat()
                         db.commit()  # mark first, so a restart can't double-post
                         post_headcounts(db, ev)
-                        logger.info("posted daily meal headcounts")
+                        logger.info("posted scheduled meal headcounts")
                 finally:
                     db.close()
         except Exception as e:
