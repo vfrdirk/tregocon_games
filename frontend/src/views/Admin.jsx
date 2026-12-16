@@ -50,7 +50,7 @@ export default function Admin() {
       for (const lg of (d.lodges || [])) for (const r of lg.rooms) flat.push(r);
       setRooms(flat);
       const init = {};
-      for (const r of flat) init[r.id] = { label: r.label, floor: r.floor, bed_config: r.bed_config };
+      for (const r of flat) init[r.id] = { label: r.label, floor: r.floor, bed_config: r.bed_config, kind: r.kind, capacity: r.capacity };
       setRoomEdits(init);
       if (!d.lodges || d.lodges.length === 0) setMsg('No rooms yet — seed an event first.');
     } catch (e) { setErr(e.message); }
@@ -199,7 +199,7 @@ export default function Admin() {
       {tab === 'rooms' && (
         <div className="card">
           <h3>Rooms (rename / relabel live)</h3>
-          <p className="muted">Edit a room's name or floor and Save. No redeploy needed.</p>
+          <p className="muted">Edit a room's name, floor, beds, type (private or shared bunk) or how many it sleeps, then Save. No redeploy needed.</p>
           {rooms.map((r) => (
             <div key={r.id} className="roomedit">
               <input value={roomEdits[r.id]?.label || ''} onChange={(e) => setRoomEdits({ ...roomEdits, [r.id]: { ...roomEdits[r.id], label: e.target.value } })} />
@@ -209,9 +209,18 @@ export default function Admin() {
                 <option value="down">Down</option>
               </select>
               <select value={roomEdits[r.id]?.bed_config || 'double'} onChange={(e) => setRoomEdits({ ...roomEdits, [r.id]: { ...roomEdits[r.id], bed_config: e.target.value } })}>
-                <option value="double">2 beds</option>
-                <option value="single">Queen</option>
+                <option value="queen">Queen</option>
+                <option value="double_twin">Double + twin</option>
+                <option value="bunk">Bunks</option>
+                <option value="pullout">Pull-out</option>
+                <option value="double">2 beds (old)</option>
+                <option value="single">Queen (old)</option>
               </select>
+              <select value={roomEdits[r.id]?.kind || 'private'} onChange={(e) => setRoomEdits({ ...roomEdits, [r.id]: { ...roomEdits[r.id], kind: e.target.value } })}>
+                <option value="private">Private</option>
+                <option value="bunk">Bunk (shared)</option>
+              </select>
+              <input type="number" min="1" style={{ width: '4rem', flex: 'none' }} title="Sleeps" value={roomEdits[r.id]?.capacity ?? 2} onChange={(e) => setRoomEdits({ ...roomEdits, [r.id]: { ...roomEdits[r.id], capacity: +e.target.value } })} />
               <button onClick={() => saveRoom(r.id)}>Save</button>
             </div>
           ))}

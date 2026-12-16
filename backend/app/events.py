@@ -90,26 +90,20 @@ def create_next_event(payload: CreateNextIn, user: User = Depends(get_current_us
             db.flush()
             for r in db.query(Room).filter(Room.lodge_id == lg.id).all():
                 db.add(Room(event_id=ev.id, lodge_id=new_lg.id, label=r.label, floor=r.floor,
-                            capacity=r.capacity, bed_config=r.bed_config, notes=r.notes))
+                            capacity=r.capacity, bed_config=r.bed_config, notes=r.notes,
+                            kind=r.kind or "private"))
         meal_src = db.query(MealOption).filter(MealOption.event_id == src.id).all()
     else:
-        # No source event yet — build the first event from the Main Cabin template
-        from .seed import TEMPLATE_LODGES, MEAL_SERVICES
-        for lt in TEMPLATE_LODGES:
-            new_lg = Lodge(event_id=ev.id, name=lt["name"])
-            db.add(new_lg)
-            db.flush()
-            for floor, rooms in lt["floors"].items():
-                for rt in rooms:
-                    db.add(Room(event_id=ev.id, lodge_id=new_lg.id, label=rt["label"], floor=floor,
-                                capacity=rt["capacity"], bed_config=rt["bed_config"]))
+        # No source event yet — build the first event from the Edgewood template
+        from .seed import build_lodges, MEAL_SERVICES
+        build_lodges(db, ev)
         meal_src = [type("M", (), {"service": s})() for s in MEAL_SERVICES]
     # Copy meal-option SERVICES forward (no RSVPs)
     for m in meal_src:
         db.add(MealOption(event_id=ev.id, service=m.service, price=payload.meal_price_per_service_cents))
     db.commit()
     return {"status": "ok", "event_id": ev.id, "year": ev.year,
-            "message": f"Created {ev.name}" + (f" by copying {src.year}'s template." if src else " from the Main Cabin template.")}
+            "message": f"Created {ev.name}" + (f" by copying {src.year}'s template." if src else " from the Edgewood lodge template.")}
 
 
 # ---------- admin dashboard summary ----------
@@ -154,7 +148,8 @@ def dashboard(user: User = Depends(get_current_user), db: DBSession = Depends(ge
     paid = sum(1 for r in reservations if r.payment_status != PaymentStatus.unpaid)
     nights_total = 0
     for r in reservations:
-        people = 1 + len(json.loads(r.companions or "[]") or [])
+        people = (1 + len(json.loads(r.companions or "[]") or [])
+                  + len(json.loads(r.bunk_companions or "[]") or []))
         nights_total += bin(r.nights_bitmask).count('1') * people
     # meal headcounts
     meal_opts = db.query(MealOption).filter(MealOption.event_id == ev.id).all()
@@ -167,8 +162,9 @@ def dashboard(user: User = Depends(get_current_user), db: DBSession = Depends(ge
         "users": {"approved": approved_users, "admins": admin_users, "pending": pending_users},
         "lodging": {
             "reservations": len(reservations),
-            "rooms_total": len(rooms),
-            "rooms_filled": sum(1 for r in rooms if db.query(Reservation).filter(Reservation.room_id == r.id).count() > 0),
+            "rooms_total": sum(1 for r in rooms if (r.kind or "private") == "private"),
+            "rooms_filled": sum(1 for r in rooms if (r.kind or "private") == "private"
+                                and db.query(Reservation).filter(Reservation.room_id == r.id).count() > 0),
             "nights_booked": nights_total,
             "lodging_revenue_cents": nights_total * ev.lodging_rate_per_night,
             "paid_count": paid,

@@ -148,3 +148,9 @@ main { max-width:1000px; padding:1rem; }
   button { padding:.55rem .8rem; }
 }
 
+.room.bunk { border-style:dashed; }
+.room.locked { opacity:.75; cursor:default; }
+.rnote { font-size:.8rem; color:var(--muted); margin-top:.2rem; }
+.companion { display:flex; gap:.4rem; align-items:center; margin:.3rem 0; }
+.companion input { flex:1; }
+.companion select { width:auto; }

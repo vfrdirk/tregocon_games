@@ -1,7 +1,10 @@
 """SQLAlchemy models for TregoCon (Event-scoped domain model, finalized).
 
 Lodging: $50 per person per night. Nights = subset of {Thu, Fri, Sat}.
-One room per user per event; no mid-event switching. Room capacity 1-2.
+One reservation per user per event; no mid-event switching.
+Rooms are either "private" (booked whole by one household: a person or couple,
+plus kids up to the number of beds) or "bunk" (shared, booked by the spot; kids
+any time, adults only once every private room is taken).
 Meals: 5 fixed services, headcount-first, price default $0 (admin-config).
 """
 from datetime import date, datetime
@@ -57,8 +60,17 @@ class SignupInterest(str, enum.Enum):
 
 
 class BedConfig(str, enum.Enum):
-    single = "single"
-    double = "double"
+    single = "single"            # legacy: one queen bed
+    double = "double"            # legacy: two beds
+    queen = "queen"              # one queen bed
+    double_twin = "double_twin"  # one double + one twin
+    bunk = "bunk"                # bunk / dorm room
+    pullout = "pullout"          # pull-out couch
+
+
+class RoomKind(str, enum.Enum):
+    private = "private"  # whole room to one household
+    bunk = "bunk"        # shared overflow, booked by the spot
 
 
 # The 5 fixed meal services for the standard Thu PM -> Sun AM event.
@@ -113,12 +125,13 @@ class Room(Base):
     lodge_id = Column(Integer, ForeignKey("lodges.id"), nullable=False)
     label = Column(String, nullable=False)
     floor = Column(String, default="main")  # upstairs | main | down
-    capacity = Column(Integer, nullable=False, default=2)  # 1 or 2
+    capacity = Column(Integer, nullable=False, default=2)  # people the beds hold
     bed_config = Column(SAEnum(BedConfig), default=BedConfig.double)
+    kind = Column(String, nullable=False, default="private", server_default="private")  # RoomKind
     notes = Column(String)
     event = relationship("Event", back_populates="rooms")
     lodge = relationship("Lodge", back_populates="rooms")
-    reservations = relationship("Reservation", back_populates="room")
+    reservations = relationship("Reservation", back_populates="room", foreign_keys="Reservation.room_id")
 
 
 class User(Base):
@@ -148,8 +161,12 @@ class Reservation(Base):
     # Named companions (spouse/child) added at reservation time — billed same as a person.
     # Stored as JSON array of strings (names). Max length constrained by room capacity.
     companions = Column(String, default="[]")
+    # Kids (companions) sleeping in a bunk room instead of the reserved room.
+    bunk_room_id = Column(Integer, ForeignKey("rooms.id"), nullable=True)
+    bunk_companions = Column(String, default="[]", server_default="[]")
     event = relationship("Event", back_populates="reservations")
-    room = relationship("Room", back_populates="reservations")
+    room = relationship("Room", back_populates="reservations", foreign_keys=[room_id])
+    bunk_room = relationship("Room", foreign_keys=[bunk_room_id])
     user = relationship("User")
     __table_args__ = (UniqueConstraint("event_id", "user_id", name="uq_event_user"),)
 
