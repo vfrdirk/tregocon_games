@@ -59,6 +59,7 @@ jobs:
 
   deploy:
     needs: github
+    timeout-minutes: 20
     if: github.ref == 'refs/heads/main' && needs.github.outputs.pushed == 'true'
     runs-on: host
     steps:
@@ -90,7 +91,7 @@ jobs:
           # stdin, and docker compose would otherwise swallow the rest of it.
           $C up -d --build </dev/null
           for i in $(seq 1 30); do $C exec -T backend python -c "import app.main" </dev/null >/dev/null 2>&1 && break; sleep 2; done
-          $C exec -T backend python -m app.migrate_edgewood_lodges --apply </dev/null
+          timeout 300 $C exec -T backend python -m app.migrate_edgewood_lodges --apply </dev/null
           echo "deploy script finished"
           REMOTE
           grep -q "^deploy script finished" "$D/out" || { echo "remote deploy script stopped early"; exit 1; }
