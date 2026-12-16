@@ -3,14 +3,15 @@
 Photos are stored on a local volume (/app/uploads) and served as static files
 at /uploads/<filename>. (Object storage like S3 swaps in at Phase 1.)
 """
+import io
 import os
+import re
 import uuid
 import json
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy.orm import Session as DBSession
 
@@ -19,11 +20,37 @@ from .models import (
     Event, User, UserStatus, Announcement, Photo, GameSession, Reservation,
 )
 from .auth import get_current_user
+from .security import client_ip, UPLOADS_PER_IP
 from .lodging import active_event
 
 router = APIRouter(prefix="/api", tags=["config"])
-UPLOAD_DIR = "/app/uploads"
+UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/app/uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # phone photos are 2-8 MB
+MAX_PIXELS = 40_000_000
+
+
+def _clean_image(raw: bytes):
+    """Open the upload as an image and re-save it. Anything that isn't really an
+    image is rejected, and the re-save drops all metadata, including the GPS
+    location phones put in photos. Returns (bytes, extension)."""
+    from PIL import Image, ImageOps
+    Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+    try:
+        img = Image.open(io.BytesIO(raw))
+        img.load()
+    except Exception:
+        raise HTTPException(status_code=422, detail="That file isn't a photo we can read (JPEG, PNG, GIF, WebP or HEIC-converted JPEG)")
+    img = ImageOps.exif_transpose(img)  # keep it upright once orientation data is gone
+    longest = 3000
+    if max(img.size) > longest:
+        img.thumbnail((longest, longest))
+    out = io.BytesIO()
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        img.convert("RGBA").save(out, "PNG", optimize=False)
+        return out.getvalue(), "png"
+    img.convert("RGB").save(out, "JPEG", quality=88)
+    return out.getvalue(), "jpg"
 
 
 # ---------- event config (admin) ----------
@@ -88,19 +115,25 @@ def get_event_config(db: DBSession = Depends(get_db)):
 
 # ---------- photo upload (any logged-in user; tagged w/ attendees + games) ----------
 @router.post("/photos")
-async def upload_photo(file: UploadFile = File(...), caption: str = Form(None),
+async def upload_photo(request: Request, file: UploadFile = File(...), caption: str = Form(None),
                        attendees: str = Form("[]"), games: str = Form("[]"),
                        user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     ev = active_event(db)
     if not ev:
         raise HTTPException(status_code=404, detail="No active event")
+    UPLOADS_PER_IP.check(f"{user.id}", "That's a lot of photos at once. Try again in a little while.")
     ext = (file.filename or "bin").split(".")[-1].lower()
     if ext not in ("jpg", "jpeg", "png", "gif", "webp"):
         raise HTTPException(status_code=422, detail="Unsupported image type")
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Photo is too large (15 MB max)")
+    data, ext = _clean_image(raw)
+    del raw
     fname = f"{uuid.uuid4().hex}.{ext}"
     path = os.path.join(UPLOAD_DIR, fname)
     with open(path, "wb") as f:
-        f.write(await file.read())
+        f.write(data)
     url = f"/uploads/{fname}"
     try:
         att = json.loads(attendees or "[]")
@@ -114,7 +147,7 @@ async def upload_photo(file: UploadFile = File(...), caption: str = Form(None),
 
 
 @router.get("/photos")
-def list_photos(db: DBSession = Depends(get_db)):
+def list_photos(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     ev = active_event(db)
     if not ev:
         return {"photos": []}
@@ -180,7 +213,7 @@ def export_photos(ids: str = "", user: User = Depends(get_current_user), db: DBS
 
 
 @router.get("/people")
-def list_people(db: DBSession = Depends(get_db)):
+def list_people(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     """Attendee picker for photo tagging (any logged-in user)."""
     ev = active_event(db)
     if not ev:
@@ -229,6 +262,11 @@ class AnnounceIn(BaseModel):
 
 @router.post("/announcements")
 def post_announcement(payload: AnnounceIn, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    # Announcements speak for the organizers, so only admins post them.
+    if user.status != UserStatus.admin:
+        raise HTTPException(status_code=403, detail="Only organizers can post announcements")
+    if not (payload.body or "").strip():
+        raise HTTPException(status_code=422, detail="Announcement is empty")
     ev = active_event(db)
     if not ev:
         raise HTTPException(status_code=404, detail="No active event")
@@ -239,14 +277,31 @@ def post_announcement(payload: AnnounceIn, user: User = Depends(get_current_user
 
 
 @router.get("/announcements")
-def list_announcements(db: DBSession = Depends(get_db)):
+def list_announcements(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     ev = active_event(db)
     if not ev:
         return {"announcements": []}
     items = db.query(Announcement).filter(Announcement.event_id == ev.id).order_by(Announcement.created_at.desc()).all()
-    return {"announcements": [{"id": a.id, "body": a.body, "created_at": a.created_at.isoformat()} for a in items]}
+    authors = {u.id: u for u in db.query(User).filter(User.id.in_({a.author_id for a in items if a.author_id})).all()}
+    out = []
+    for a in items:
+        au = authors.get(a.author_id)
+        out.append({"id": a.id, "body": a.body, "created_at": a.created_at.isoformat(),
+                    "author": au.display_name if au else None,
+                    "organizer": bool(au and au.status == UserStatus.admin)})
+    return {"announcements": out}
 
 
-# static file serving for uploads (mounted in main.py)
+# ---------- photo files (members only) ----------
 def mount_static(app):
-    app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+    """Serve /uploads/<file> to logged-in members only (was public static files)."""
+    @app.get("/uploads/{fname}", include_in_schema=False)
+    def uploads(fname: str, user: User = Depends(get_current_user)):
+        # Older uploads kept their original extension; accept those too.
+        if not re.fullmatch(r"[0-9a-f]{32}\.(jpg|jpeg|png|gif|webp)", fname):
+            raise HTTPException(status_code=404, detail="Not found")
+        path = os.path.join(UPLOAD_DIR, fname)
+        if not os.path.isfile(path):
+            raise HTTPException(status_code=404, detail="Not found")
+        return FileResponse(path, headers={"Cache-Control": "private, max-age=86400",
+                                           "X-Content-Type-Options": "nosniff"})

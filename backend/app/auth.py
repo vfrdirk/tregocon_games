@@ -4,12 +4,14 @@ Sessions are server-side DB rows keyed by a random token in an httpOnly
 cookie, so logout/revoke are real (delete the row). Email/SMS go through
 app.comms (AWS SES / Twilio); if creds are absent they're logged, not sent.
 """
+import logging
 import os
 import secrets
 from datetime import datetime, timedelta
 
 import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Form
+from sqlalchemy import func
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session as DBSession
@@ -17,12 +19,17 @@ from sqlalchemy.orm import Session as DBSession
 from .db import get_db
 from .models import User, UserStatus, Session, Photo, Reservation, MealRSVP, GameSignup
 from .comms import comms, tpl_welcome_pending, tpl_approved
+from .security import client_ip, AUTH_PER_IP, LOGIN_FAILS_PER_EMAIL
+
+logger = logging.getLogger("tregocon.auth")
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 COOKIE_NAME = "tregocon_session"
 SESSION_DAYS = 30
-ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "dirk@guac")  # first admin / approver
+ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL") or os.environ.get("ACME_EMAIL") or ""  # approver alerts
+SECURE_COOKIE = os.environ.get("SECURE_COOKIE", "false").lower() == "true"
+MIN_PASSWORD = 8
 
 
 # ---------- helpers ----------
@@ -41,6 +48,31 @@ def make_session(db: DBSession, user: User) -> str:
     db.add(s)
     db.commit()
     return token
+
+
+def find_user_by_email(db: DBSession, email: str):
+    return db.query(User).filter(func.lower(User.email) == (email or "").strip().lower()).first()
+
+
+def clean_display_name(db: DBSession, name: str, exclude_user_id: int = None) -> str:
+    """Display names are what people see on rooms, games and photos, so they
+    must be unique (case-insensitive) to stop anyone posing as someone else."""
+    name = " ".join((name or "").split())
+    if not 1 <= len(name) <= 40:
+        raise HTTPException(status_code=422, detail="Display name must be 1-40 characters")
+    q = db.query(User).filter(func.lower(User.display_name) == name.lower())
+    if exclude_user_id:
+        q = q.filter(User.id != exclude_user_id)
+    if q.first():
+        raise HTTPException(status_code=409, detail="That display name is taken. Try adding a last initial.")
+    return name
+
+
+def end_sessions(db: DBSession, user_id: int, keep_token: str = None):
+    q = db.query(Session).filter(Session.user_id == user_id)
+    if keep_token:
+        q = q.filter(Session.token != keep_token)
+    q.delete(synchronize_session=False)
 
 
 def get_current_user(request: Request, db: DBSession = Depends(get_db)) -> User:
@@ -96,25 +128,31 @@ class ResetConfirmIn(BaseModel):
 
 
 # ---------- routes ----------
+PENDING_MSG = {"status": "pending", "message": "Registration received; awaiting admin approval."}
+
+
 @router.post("/register")
-def register(payload: RegisterIn, db: DBSession = Depends(get_db)):
-    if len(payload.password) < 8:
-        raise HTTPException(status_code=422, detail="Password must be >= 8 chars")
-    existing = db.query(User).filter(User.email == payload.email).first()
+def register(payload: RegisterIn, request: Request, db: DBSession = Depends(get_db)):
+    AUTH_PER_IP.check(client_ip(request))
+    if len(payload.password) < MIN_PASSWORD:
+        raise HTTPException(status_code=422, detail=f"Password must be at least {MIN_PASSWORD} characters")
+    email = (payload.email or "").strip().lower()
+    if "@" not in email:
+        raise HTTPException(status_code=422, detail="Enter a valid email address")
+    existing = find_user_by_email(db, email)
     if existing:
-        # re-registration: update credentials/details, keep current approval status
-        existing.display_name = payload.display_name
-        existing.password_hash = hash_pw(payload.password)
-        if payload.phone is not None:
-            existing.phone = payload.phone.strip() or None
-        # never auto-enable consent on re-registration; only honor explicit opt-in
-        if payload.sms_opt_in:
-            existing.sms_opt_in = True
-        db.commit()
-        return {"status": "updated", "message": "Account details updated. You can log in once approved."}
+        # Never change an existing account from an unauthenticated form: that
+        # let anyone reset any password (admin included) just by knowing the
+        # email. Reply exactly as for a new signup so the form doesn't reveal
+        # who has an account, and tell the real owner.
+        comms.send_email(existing.email, "TregoCon: someone tried to register with your email",
+                         "Someone just tried to create a TregoCon account with this email address. "
+                         "Your account was not changed. If it was you, log in or use "
+                         "\"Forgot password\" instead. If not, you can ignore this message.")
+        return PENDING_MSG
     user = User(
-        email=payload.email,
-        display_name=payload.display_name,
+        email=email,
+        display_name=clean_display_name(db, payload.display_name),
         password_hash=hash_pw(payload.password),
         phone=(payload.phone.strip() if payload.phone else None),
         sms_opt_in=bool(payload.sms_opt_in),  # only True if user explicitly checked
@@ -123,20 +161,25 @@ def register(payload: RegisterIn, db: DBSession = Depends(get_db)):
     db.add(user)
     db.commit()
     _notify_register(user)
-    return {"status": "pending", "message": "Registration received; awaiting admin approval."}
+    return PENDING_MSG
 
 
 @router.post("/login")
-def login(payload: LoginIn, response: Response, db: DBSession = Depends(get_db)):
-    user = db.query(User).filter(User.email == payload.email).first()
+def login(payload: LoginIn, request: Request, response: Response, db: DBSession = Depends(get_db)):
+    AUTH_PER_IP.check(client_ip(request))
+    email_key = (payload.email or "").strip().lower()
+    if LOGIN_FAILS_PER_EMAIL.blocked(email_key):
+        raise HTTPException(status_code=429, detail="Too many failed attempts for this account. Wait 15 minutes or reset your password.")
+    user = find_user_by_email(db, email_key)
     if not user or not verify_pw(payload.password, user.password_hash):
+        LOGIN_FAILS_PER_EMAIL.hit(email_key)
         raise HTTPException(status_code=401, detail="Invalid credentials")
+    LOGIN_FAILS_PER_EMAIL.reset(email_key)
     if user.status != UserStatus.approved and user.status != UserStatus.admin:
         raise HTTPException(status_code=403, detail="Account not yet approved")
     token = make_session(db, user)
-    secure_cookie = os.environ.get("SECURE_COOKIE", "false").lower() == "true"
     response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="lax",
-                        max_age=SESSION_DAYS * 86400, secure=secure_cookie)
+                        max_age=SESSION_DAYS * 86400, secure=SECURE_COOKIE)
     return {"status": "ok", "user": {"id": user.id, "email": user.email,
                                      "display_name": user.display_name, "role": user.status.value}}
 
@@ -165,17 +208,19 @@ class ProfileIn(BaseModel):
 
 
 @router.put("/me")
-def update_me(payload: ProfileIn, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
-    if payload.display_name is not None:
-        user.display_name = payload.display_name.strip() or user.display_name
+def update_me(payload: ProfileIn, request: Request, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    if payload.display_name is not None and payload.display_name.strip():
+        user.display_name = clean_display_name(db, payload.display_name, exclude_user_id=user.id)
     if payload.phone is not None:
         user.phone = payload.phone.strip() or None
     if payload.sms_opt_in is not None:
         user.sms_opt_in = bool(payload.sms_opt_in)
     if payload.password:
-        if len(payload.password) < 8:
-            raise HTTPException(status_code=422, detail="Password must be >= 8 chars")
+        if len(payload.password) < MIN_PASSWORD:
+            raise HTTPException(status_code=422, detail=f"Password must be at least {MIN_PASSWORD} characters")
         user.password_hash = hash_pw(payload.password)
+        # log out every other device that was signed in with the old password
+        end_sessions(db, user.id, keep_token=request.cookies.get(COOKIE_NAME))
     db.commit()
     return {"status": "ok", "display_name": user.display_name, "phone": user.phone, "sms_opt_in": user.sms_opt_in}
 
@@ -252,15 +297,14 @@ def approve(payload: ApproveIn, user: User = Depends(get_current_user), db: DBSe
 
 
 @router.post("/reset/request")
-def reset_request(payload: ResetRequestIn, db: DBSession = Depends(get_db)):
-    user = db.query(User).filter(User.email == payload.email).first()
+def reset_request(payload: ResetRequestIn, request: Request, db: DBSession = Depends(get_db)):
+    AUTH_PER_IP.check(client_ip(request))
+    user = find_user_by_email(db, payload.email)
     if user:
         tok = secrets.token_urlsafe(24)
         user.reset_token = tok
         user.reset_token_expires = datetime.utcnow() + timedelta(hours=1)
         db.commit()
-        _send_email(user.email, "TregoCon password reset",
-                    f"Reset link token: {tok}  (valid 1 hour)")
         comms.send_email(user.email, "TregoCon password reset",
                          f"Reset link token: {tok}  (valid 1 hour)")
     # Always return ok to avoid account enumeration.
@@ -268,13 +312,15 @@ def reset_request(payload: ResetRequestIn, db: DBSession = Depends(get_db)):
 
 
 @router.post("/reset/confirm")
-def reset_confirm(payload: ResetConfirmIn, db: DBSession = Depends(get_db)):
+def reset_confirm(payload: ResetConfirmIn, request: Request, db: DBSession = Depends(get_db)):
+    AUTH_PER_IP.check(client_ip(request))
     user = db.query(User).filter(User.reset_token == payload.token).first()
     if not user or (user.reset_token_expires and user.reset_token_expires < datetime.utcnow()):
         raise HTTPException(status_code=400, detail="Invalid or expired token")
-    if len(payload.new_password) < 8:
-        raise HTTPException(status_code=422, detail="Password must be >= 8 chars")
+    if len(payload.new_password) < MIN_PASSWORD:
+        raise HTTPException(status_code=422, detail=f"Password must be at least {MIN_PASSWORD} characters")
     user.password_hash = hash_pw(payload.new_password)
+    end_sessions(db, user.id)  # a reset logs out every device
     user.reset_token = None
     user.reset_token_expires = None
     db.commit()

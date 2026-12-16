@@ -24,7 +24,7 @@ admin_router = APIRouter(prefix="/api/admin", tags=["admin-meals"])
 
 # ---------- public meal list + headcounts ----------
 @router.get("")
-def meal_list(db: DBSession = Depends(get_db)):
+def meal_list(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     ev = active_event(db)
     if not ev:
         return {"event": None, "services": []}
