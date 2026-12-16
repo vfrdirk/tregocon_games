@@ -157,7 +157,7 @@ main { max-width:1000px; padding:1rem; }
 .ann-meta { font-size:.8rem; margin-top:.2rem; }
 .badge { display:inline-block; background:var(--accent); color:#16251f; border-radius:4px; padding:0 .35rem; font-size:.72rem; font-weight:700; }
 .btnrow { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; margin-top:.5rem; }
-.btnrow select { width:auto; }
+.btnrow select { width:auto; flex:1 1 160px; min-width:0; max-width:100%; }
 button.secondary { background:transparent; border:1px solid var(--border); color:var(--txt); }
 button.danger { background:var(--err); color:#16251f; }
 .confirm { border:1px solid var(--err); border-radius:8px; padding:.6rem; margin-top:.5rem; }
@@ -240,3 +240,14 @@ button.big { display:block; width:100%; min-height:52px; font-size:1.05rem; bord
 button.wide { display:block; width:100%; min-height:44px; margin-top:.4rem; }
 .btnrow button { min-height:44px; }
 footer.legal { text-align:center; }
+
+/* ---------- meals ---------- */
+.meal-head { display:flex; justify-content:space-between; align-items:flex-start; gap:.6rem; margin-bottom:.5rem; }
+.small-btn { min-height:40px; font-size:.85rem; padding:.35rem .7rem; white-space:nowrap; }
+.pay { margin-top:.7rem; border:1px solid var(--accent); border-radius:10px; padding:.7rem .8rem; }
+.pay.paid { border-color:var(--ok); }
+.pay-amount { font-size:1.1rem; font-weight:800; }
+.pay-instr { white-space:pre-wrap; margin-top:.25rem; }
+.admin-search { margin:.2rem 0 .6rem; min-height:44px; }
+.paysel { width:auto; min-height:40px; }
+.eaters { font-size:.9rem; }

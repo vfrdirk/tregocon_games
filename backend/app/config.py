@@ -64,6 +64,8 @@ class EventConfigIn(BaseModel):
     registration_closes_at: str = None
     lodging_rate_per_night_cents: int = None
     meal_price_per_service_cents: int = None
+    payment_instructions: str = None  # "" clears
+    payment_due: str = None  # ISO date; "" clears
     announcement_text: str = None
 
 
@@ -90,6 +92,13 @@ def set_event_config(payload: EventConfigIn, user: User = Depends(get_current_us
         ev.lodging_rate_per_night = payload.lodging_rate_per_night_cents
     if payload.meal_price_per_service_cents is not None:
         ev.meal_price_per_service = payload.meal_price_per_service_cents
+    if payload.payment_instructions is not None:
+        ev.payment_instructions = payload.payment_instructions.strip()[:500] or None
+    if payload.payment_due is not None:
+        try:
+            ev.payment_due = datetime.fromisoformat(payload.payment_due) if payload.payment_due else None
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Payment due date isn't a valid date")
     if payload.announcement_text is not None:
         db.add(Announcement(event_id=ev.id, author_id=user.id, body=payload.announcement_text))
     db.commit()
@@ -110,6 +119,8 @@ def get_event_config(db: DBSession = Depends(get_db)):
             "closes_at": ev.registration_closes_at.isoformat() if ev.registration_closes_at else None,
             "lodging_rate_per_night_cents": ev.lodging_rate_per_night,
             "meal_price_per_service_cents": ev.meal_price_per_service,
+            "payment_instructions": ev.payment_instructions or "",
+            "payment_due": ev.payment_due.date().isoformat() if ev.payment_due else "",
         }
     }
 

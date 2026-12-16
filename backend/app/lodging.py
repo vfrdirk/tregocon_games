@@ -219,6 +219,8 @@ def availability(user: User = Depends(get_current_user), db: DBSession = Depends
                   "event_end": ev.event_end.isoformat() if ev.event_end else None,
                   "opens_at": ev.registration_opens_at.isoformat() if ev.registration_opens_at else None,
                   "closes_at": ev.registration_closes_at.isoformat() if ev.registration_closes_at else None,
+                  "payment_instructions": ev.payment_instructions,
+                  "payment_due": ev.payment_due.isoformat() if ev.payment_due else None,
                   "rate_per_night_cents": rate},
         "private_rooms_total": len(priv),
         "private_rooms_left": left,
@@ -487,13 +489,15 @@ def admin_list_reservations(user: User = Depends(get_current_user), db: DBSessio
     for r in db.query(Reservation).filter(Reservation.event_id == ev.id).all():
         room = db.query(Room).filter(Room.id == r.room_id).first()
         bunk = db.query(Room).filter(Room.id == r.bunk_room_id).first() if r.bunk_room_id else None
-        out.append({"id": r.id, "user": r.user.display_name, "email": r.user.email, "phone": r.user.phone,
+        out.append({"id": r.id, "user_id": r.user_id, "user": r.user.display_name, "email": r.user.email, "phone": r.user.phone,
                     "room_id": r.room_id, "room": room_title(room) if room else None,
+                    "room_label": room.label if room else None,
+                    "lodge": room.lodge.name if room and room.lodge else "",
                     "nights": mask_to_nights(r.nights_bitmask), "companions": get_companions(r),
                     "bunk_room": room_title(bunk) if bunk else None, "bunk_companions": get_bunk_companions(r),
                     "commitment": r.commitment_status.value, "payment": r.payment_status.value,
                     "cost_cents": reservation_cost(r, ev.lodging_rate_per_night)})
-    out.sort(key=lambda x: (x["room"] or "", x["user"]))
+    out.sort(key=lambda x: (x["lodge"], x["room_label"] or "", x["user"]))
     return {"reservations": out}
 
 

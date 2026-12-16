@@ -6,7 +6,7 @@ export default function Admin() {
   const [dash, setDash] = useState(null);
   const [users, setUsers] = useState([]);
   const [comms, setComms] = useState(null);
-  const [cfg, setCfg] = useState({ name: '', resort_name: '', event_start: '', event_end: '', opens_at: '', closes_at: '', lodging_rate_per_night_cents: 5000, meal_price_per_service_cents: 0 });
+  const [cfg, setCfg] = useState({ name: '', resort_name: '', event_start: '', event_end: '', opens_at: '', closes_at: '', lodging_rate_per_night_cents: 5000, meal_price_per_service_cents: 0, payment_instructions: '', payment_due: '' });
 
   const loadCfg = async () => {
     try {
@@ -22,6 +22,8 @@ export default function Admin() {
           closes_at: e.closes_at ? e.closes_at.slice(0, 16) : '',
           lodging_rate_per_night_cents: e.lodging_rate_per_night_cents ?? 5000,
           meal_price_per_service_cents: e.meal_price_per_service_cents ?? 0,
+          payment_instructions: e.payment_instructions || '',
+          payment_due: e.payment_due || '',
         });
       }
     } catch (e) { setErr(e.message); }
@@ -35,6 +37,22 @@ export default function Admin() {
   const [bookings, setBookings] = useState([]);
   const [moveTo, setMoveTo] = useState({});
   const [releasing, setReleasing] = useState(null);
+  const [q, setQ] = useState('');
+  const [eaters, setEaters] = useState(null);
+  const [posting, setPosting] = useState(false);
+  const loadEaters = async () => { try { setEaters((await api('/api/admin/meals/eaters')).meals); } catch (e) { setErr(e.message); } };
+  const postHeadcounts = async () => {
+    setErr(''); setMsg(''); setPosting(true);
+    try {
+      const r = await api('/api/admin/meals/post-headcounts', { method: 'POST' });
+      setMsg(r.posted ? "Posted to the cooks' Discord channel." : "Not posted: the cooks' Discord webhook isn't set (DISCORD_COOKS_WEBHOOK_URL).");
+    } catch (e) { setErr(e.message); } finally { setPosting(false); }
+  };
+  const setPaid = async (b, status) => {
+    setErr(''); setMsg('');
+    try { await api('/api/admin/payment', { method: 'POST', body: { user_id: b.user_id, status } }); setMsg(`${b.user}: ${status === 'unpaid' ? 'marked unpaid' : 'marked paid'}`); await loadBookings(); }
+    catch (e) { setErr(e.message); }
+  };
   const [err, setErr] = useState('');
 
   const loadDash = async () => {
@@ -113,6 +131,7 @@ export default function Admin() {
     if (tab === 'users') loadUsers();
     if (tab === 'comms') loadComms();
     if (tab === 'bookings') loadBookings();
+    if (tab === 'meals') loadEaters();
     if (tab === 'rooms') loadRooms();
     if (tab === 'config') loadCfg();
     if (tab === 'config') loadMeals();
@@ -154,7 +173,7 @@ export default function Admin() {
     <div>
       <h2>Admin</h2>
       <nav className="subnav">
-        {['dashboard', 'bookings', 'users', 'rooms', 'config', 'comms'].map((t) => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}
+        {['dashboard', 'bookings', 'meals', 'users', 'rooms', 'config', 'comms'].map((t) => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}
       </nav>
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="err">{err}</p>}
@@ -204,6 +223,10 @@ export default function Admin() {
             <label>Registration closes<input type="datetime-local" value={cfg.closes_at} onChange={(e) => setCfg({ ...cfg, closes_at: e.target.value })} /></label>
             <label>Lodging $/night (cents)<input type="number" value={cfg.lodging_rate_per_night_cents} onChange={(e) => setCfg({ ...cfg, lodging_rate_per_night_cents: +e.target.value })} /></label>
             <label>Meal $/service (cents)<input type="number" value={cfg.meal_price_per_service_cents} onChange={(e) => setCfg({ ...cfg, meal_price_per_service_cents: +e.target.value })} /></label>
+            <label>How to pay (shown on each member's booking)
+              <textarea rows={3} placeholder="e.g. Venmo @TregoCon (Dirk), or cash at check-in" value={cfg.payment_instructions} onChange={(e) => setCfg({ ...cfg, payment_instructions: e.target.value })} />
+            </label>
+            <label>Payment due<input type="date" value={cfg.payment_due} onChange={(e) => setCfg({ ...cfg, payment_due: e.target.value })} /></label>
             <button type="submit">Save</button>
           </form>
           <h3>Next event</h3>
@@ -258,10 +281,33 @@ export default function Admin() {
           <p className="muted">Move someone to another room or release their booking. They get an email either way.</p>
           <p><a href="/api/admin/roster.csv">Download roster (CSV)</a> <span className="muted">· names, email, phone, rooms, nights and totals for the resort or check-in</span></p>
           {bookings.length === 0 && <p className="muted">No bookings yet.</p>}
-          {bookings.map((b) => (
+          {bookings.length > 0 && (
+            <>
+              <input className="admin-search" type="search" placeholder="Search name, email or room" value={q} onChange={(e) => setQ(e.target.value)} />
+              <p className="muted small">
+                Paid {bookings.filter((b) => b.payment !== 'unpaid').length} of {bookings.length} ·
+                {' '}${(bookings.filter((b) => b.payment === 'unpaid').reduce((t, b) => t + b.cost_cents, 0) / 100).toFixed(2)} lodging still owed
+              </p>
+            </>
+          )}
+          {bookings
+            .filter((b) => !q.trim() || `${b.user} ${b.email} ${b.room}`.toLowerCase().includes(q.trim().toLowerCase()))
+            .map((b, i, arr) => {
+              const lodge = b.lodge || '';
+              const prevLodge = i > 0 ? (arr[i - 1].lodge || '') : null;
+              return (
+            <React.Fragment key={b.id}>
+            {lodge !== prevLodge && <div className="group-label">{lodge}</div>}
             <div key={b.id} className="booking">
               <div><strong>{b.user}</strong> <span className="muted">{b.email}{b.phone ? ` · ${b.phone}` : ''}</span></div>
-              <div>{b.room} · {b.nights.join(', ')} · ${(b.cost_cents / 100).toFixed(2)} · {b.payment}</div>
+              <div>{b.room_label || b.room} · {b.nights.map((n) => n[0].toUpperCase() + n.slice(1)).join(', ')} · ${(b.cost_cents / 100).toFixed(2)}{' '}
+                <select className="paysel" aria-label={`Payment for ${b.user}`} value={b.payment} onChange={(e) => setPaid(b, e.target.value)}>
+                  <option value="unpaid">Not paid</option>
+                  <option value="paid_venmo">Paid: Venmo</option>
+                  <option value="paid_cash">Paid: cash</option>
+                  <option value="paid_other">Paid: other</option>
+                </select>
+              </div>
               {(b.companions.length > 0 || b.bunk_companions.length > 0) && (
                 <div className="muted">
                   {b.companions.length > 0 && `With: ${b.companions.join(', ')}`}
@@ -289,6 +335,22 @@ export default function Admin() {
                 </div>
               )}
             </div>
+            </React.Fragment>
+              );
+            })}
+        </div>
+      )}
+
+      {tab === 'meals' && (
+        <div className="card">
+          <h3>Meals for the cooks</h3>
+          <p className="muted small">Headcounts post to the cooks' Discord channel at 9 am every Monday from four weeks before the event, then every day for the last four days, so they can shop and prep. They stop once the weekend starts. Post now any time.</p>
+          <button disabled={posting} onClick={postHeadcounts}>{posting ? 'Posting…' : "Post headcounts to cooks' Discord"}</button>
+          {(eaters || []).map((m) => (
+            <div key={m.service} className="booking eaters">
+              <div><strong>{m.label}</strong> · {m.headcount} eating</div>
+              {m.people.length > 0 && <div className="muted">{m.people.join(', ')}</div>}
+            </div>
           ))}
         </div>
       )}
@@ -297,7 +359,8 @@ export default function Admin() {
         <div className="card">
           <h3>Comms channels</h3>
           <p>Email ({comms.email_provider}): <strong>{comms.email_enabled ? `LIVE, from ${comms.email_from}` : 'disabled (no RESEND_API_KEY)'}</strong></p>
-          <p>Discord: <strong>{comms.discord_enabled ? 'LIVE' : 'disabled (no DISCORD_WEBHOOK_URL)'}</strong></p>
+          <p>Discord announcements: <strong>{comms.discord_enabled ? 'LIVE' : 'disabled (no DISCORD_WEBHOOK_URL)'}</strong></p>
+          <p>Discord cooks' headcounts: <strong>{comms.cooks_enabled ? 'LIVE' : 'disabled (no DISCORD_COOKS_WEBHOOK_URL)'}</strong></p>
         </div>
       )}
     </div>

@@ -46,6 +46,8 @@ config.mount_static(app)
 @app.on_event("startup")
 def on_startup():
     init_db()
+    from .db import SessionLocal
+    meals.start_headcount_scheduler(SessionLocal)
 
 
 @app.get("/api/health")
