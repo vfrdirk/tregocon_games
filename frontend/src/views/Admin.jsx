@@ -344,7 +344,7 @@ export default function Admin() {
       {tab === 'meals' && (
         <div className="card">
           <h3>Meals for the cooks</h3>
-          <p className="muted small">Headcounts post to the cooks' Discord channel every morning at 9 from two days before the event through the last day. Post now any time.</p>
+          <p className="muted small">Headcounts post to the cooks' Discord channel at 9 am every Monday from four weeks before the event, then every day for the last four days, so they can shop and prep. They stop once the weekend starts. Post now any time.</p>
           <button disabled={posting} onClick={postHeadcounts}>{posting ? 'Posting…' : "Post headcounts to cooks' Discord"}</button>
           {(eaters || []).map((m) => (
             <div key={m.service} className="booking eaters">
