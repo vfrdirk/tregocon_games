@@ -90,6 +90,12 @@ jobs:
           # Every docker command gets </dev/null: this script arrives on ssh's
           # stdin, and docker compose would otherwise swallow the rest of it.
           $C up -d --build </dev/null
+          # Caddyfile.prod is bind-mounted as a single file; git replaces the file,
+          # so a running Caddy keeps the old config. Restart it when they differ
+          # (certificates live in the caddy_data volume and are kept).
+          if [ "$($C exec -T caddy sha256sum /etc/caddy/Caddyfile </dev/null | cut -d' ' -f1)" != "$(sha256sum Caddyfile.prod | cut -d' ' -f1)" ]; then
+            echo "Caddyfile changed: restarting caddy"; $C restart caddy </dev/null
+          fi
           for i in $(seq 1 30); do $C exec -T backend python -c "import app.main" </dev/null >/dev/null 2>&1 && break; sleep 2; done
           timeout 300 $C exec -T backend python -m app.migrate_edgewood_lodges --apply </dev/null
           echo "deploy script finished"
