@@ -41,7 +41,7 @@ export default function App() {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState('lodging');
-  const [accountOpen, setAccountOpen] = useState(false);
+  const [showRegister, setShowRegister] = useState(false);
   const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get('reset'));
   const clearReset = () => { window.history.replaceState(null, '', window.location.pathname); setResetToken(null); };
 
@@ -49,7 +49,7 @@ export default function App() {
     try {
       const me = await api('/api/auth/me');
       setUser(me);
-      setView(me.role === 'admin' ? 'dashboard' : 'lodging');
+      setView('lodging');
     } catch {
       setUser(null);
     } finally {
@@ -80,7 +80,18 @@ export default function App() {
       <div className="authwrap">
         {status && status.event && <EventBanner ev={status.event} state={status.state} />}
         {view === 'privacy' && <Privacy />}
-        {view !== 'privacy' && (<><Login onLogin={refreshMe} /><Register /></>)}
+        {view !== 'privacy' && !showRegister && (
+          <>
+            <Login onLogin={refreshMe} />
+            <p className="muted" style={{ textAlign: 'center' }}>New here? <a href="#" onClick={(e) => { e.preventDefault(); setShowRegister(true); }}>Request an account</a></p>
+          </>
+        )}
+        {view !== 'privacy' && showRegister && (
+          <>
+            <Register />
+            <p className="muted" style={{ textAlign: 'center' }}>Already have an account? <a href="#" onClick={(e) => { e.preventDefault(); setShowRegister(false); }}>Log in</a></p>
+          </>
+        )}
         <p className="muted" style={{ textAlign: 'center' }}>
           <a href="#" onClick={(e) => { e.preventDefault(); setView(view === 'privacy' ? 'lodging' : 'privacy'); }}>
             {view === 'privacy' ? 'Back' : 'Privacy Policy'}
@@ -90,39 +101,52 @@ export default function App() {
     );
   }
 
-  const nav = ['lodging', 'meals', 'games', 'photos', 'announcements'];
-  if (user.role === 'admin') nav.push('dashboard');
+  const tabs = [
+    { id: 'lodging', label: 'Lodging', icon: '🛏' },
+    { id: 'meals', label: 'Meals', icon: '🍽' },
+    { id: 'games', label: 'Games', icon: '🎲' },
+    { id: 'photos', label: 'Photos', icon: '📷' },
+    { id: 'more', label: 'More', icon: '☰' },
+  ];
+  const moreViews = ['more', 'announcements', 'account', 'dashboard', 'privacy'];
+  const go = (v) => { setView(v); window.scrollTo(0, 0); };
 
   return (
     <div className="app">
-      <header>
+      <header className="topbar">
         <h1>TregoCon</h1>
-        <nav>
-          {nav.map((n) => (
-            <button key={n} className={view === n ? 'active' : ''} onClick={() => setView(n)}>
-              {n === 'dashboard' ? 'Admin' : n[0].toUpperCase() + n.slice(1)}
-            </button>
-          ))}
-        </nav>
-        <div className="who">
-          <button className="who-name" onClick={() => setAccountOpen((o) => !o)}>{user.display_name} ▾</button>
-          {accountOpen && <Account onLogin={refreshMe} />}
-          <button onClick={logout}>Logout</button>
-        </div>
+        <span className="page-title" aria-hidden="true" />
+        <button className="who-name" onClick={() => go('account')} aria-label="Your account">{user.display_name}</button>
       </header>
+      <nav className="tabbar" aria-label="Sections">
+        {tabs.map((t) => {
+          const active = t.id === 'more' ? moreViews.includes(view) : view === t.id;
+          return (
+            <button key={t.id} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined} onClick={() => go(t.id)}>
+              <span className="tab-icon" aria-hidden="true">{t.icon}</span>
+              <span className="tab-label">{t.label}</span>
+            </button>
+          );
+        })}
+      </nav>
       <main>
         {view === 'lodging' && <Lodging />}
         {view === 'meals' && <Meals user={user} />}
         {view === 'games' && <Games user={user} />}
-        {view === 'announcements' && <Announcements user={user} />}
         {view === 'photos' && <Photos user={user} />}
+        {view === 'announcements' && <Announcements user={user} />}
         {view === 'dashboard' && <Admin user={user} />}
+        {view === 'account' && <Account onLogin={refreshMe} />}
         {view === 'privacy' && <Privacy />}
-        <p className="muted" style={{ textAlign: 'center', marginTop: '1rem' }}>
-          <a href="#" onClick={(e) => { e.preventDefault(); setView(view === 'privacy' ? 'lodging' : 'privacy'); }}>
-            {view === 'privacy' ? 'Back' : 'Privacy Policy'}
-          </a>
-        </p>
+        {view === 'more' && (
+          <div className="card menu">
+            <button onClick={() => go('announcements')}>Announcements</button>
+            {user.role === 'admin' && <button onClick={() => go('dashboard')}>Admin</button>}
+            <button onClick={() => go('account')}>Your account</button>
+            <button onClick={() => go('privacy')}>Privacy policy</button>
+            <button className="secondary" onClick={logout}>Log out</button>
+          </div>
+        )}
       </main>
     </div>
   );

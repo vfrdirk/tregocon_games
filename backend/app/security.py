@@ -62,5 +62,9 @@ class RateLimiter:
 AUTH_PER_IP = RateLimiter(limit=20, window=600)
 # Per account: failed logins only; cleared on success.
 LOGIN_FAILS_PER_EMAIL = RateLimiter(limit=8, window=900)
+# Per email address: unprompted account emails (password reset, "someone tried
+# to register with your email"). Stops anyone spending the daily email quota
+# or flooding one inbox by repeating the form from many IPs.
+ACCOUNT_EMAILS_PER_ADDRESS = RateLimiter(limit=3, window=3600)
 # Per IP: photo uploads.
 UPLOADS_PER_IP = RateLimiter(limit=30, window=3600)
