@@ -8,7 +8,7 @@ export default function Privacy() {
 
       <h3>What we collect</h3>
       <ul>
-        <li><strong>Account:</strong> your display name and email address. We don't collect phone numbers.</li>
+        <li><strong>Account:</strong> your display name, email address, and (optionally) a phone number. Your phone number is visible only to you and the event organizers, for reaching you about the event or in an emergency. We never text it, publish it, or share it.</li>
         <li><strong>Event participation:</strong> lodging room selections, meal choices, and game sessions you join.</li>
         <li><strong>Photos:</strong> images you upload to the shared photo gallery, plus the attendees and games you tag in them.</li>
       </ul>

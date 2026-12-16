@@ -235,7 +235,8 @@ def list_users(user: User = Depends(get_current_user), db: DBSession = Depends(g
     if user.status != UserStatus.admin:
         raise HTTPException(status_code=403, detail="Admin only")
     users = db.query(User).order_by(User.status, User.email).all()
-    return {"users": [{"id": u.id, "email": u.email, "display_name": u.display_name, "status": u.status.value} for u in users]}
+    return {"users": [{"id": u.id, "email": u.email, "display_name": u.display_name, "phone": u.phone,
+                       "status": u.status.value} for u in users]}
 
 
 class UserMgmtIn(BaseModel):

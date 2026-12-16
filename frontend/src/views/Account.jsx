@@ -4,6 +4,7 @@ import { api } from '../api.js';
 export default function Account({ onLogin }) {
   const [me, setMe] = useState(null);
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [pw, setPw] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -11,14 +12,14 @@ export default function Account({ onLogin }) {
 
   const load = async () => {
     const m = await api('/api/auth/me');
-    setMe(m); setName(m.display_name || '');
+    setMe(m); setName(m.display_name || ''); setPhone(m.phone || '');
   };
   useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
 
   const save = async (e) => {
     e.preventDefault(); setMsg(''); setErr('');
     try {
-      const body = { display_name: name };
+      const body = { display_name: name, phone };
       if (pw) body.password = pw;
       const r = await api('/api/auth/me', { method: 'PUT', body });
       setMe(r); setMsg('Saved'); setPw('');
@@ -43,6 +44,9 @@ export default function Account({ onLogin }) {
       <form onSubmit={save}>
         <label>Display name
           <input value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>Phone (optional; only organizers see it, never texted)
+          <input type="tel" autoComplete="tel" placeholder="612-555-1234" value={phone} onChange={(e) => setPhone(e.target.value)} />
         </label>
         <label>New password (leave blank to keep)
           <input type="password" placeholder="min 8 chars" value={pw} onChange={(e) => setPw(e.target.value)} />

@@ -141,10 +141,10 @@ class User(Base):
     display_name = Column(String, nullable=False)
     password_hash = Column(String, nullable=False)
     status = Column(SAEnum(UserStatus), default=UserStatus.pending)
-    # Unused since SMS was dropped; kept so existing databases still load.
-    # Startup clears any values (see db.upgrade_schema).
+    # Optional contact number, shown only to the user and organizers
+    # (roster / emergencies). The site never texts it.
     phone = Column(String, nullable=True)
-    sms_opt_in = Column(Boolean, default=False)
+    sms_opt_in = Column(Boolean, default=False)  # unused since SMS was dropped; kept so old DBs load
     reset_token = Column(String)
     reset_token_expires = Column(DateTime)
     created_at = Column(DateTime, default=datetime.utcnow)
