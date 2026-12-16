@@ -27,3 +27,11 @@ docker compose up --build
 
 Plan: see `/opt/data/.hermes/plans/2026-08-23_tabletop-lodging-app.md`
 Live at https://play.tregocon.games (Lightsail, TLS via Caddy/Let's Encrypt)
+
+## Publish and deploy
+`.forgejo/workflows/github-deploy.yml` pushes every branch to GitHub
+(`vfrdirk/tregocon_games`) for review, after a gitleaks check. Merges to `main`
+then deploy: the Lightsail box pulls `main` from GitHub, rebuilds, runs
+`app.migrate_edgewood_lodges --apply` (idempotent) and the site is
+health-checked. Secrets it needs are listed at the top of the workflow.
+Forgejo is the source of truth; don't merge on GitHub.

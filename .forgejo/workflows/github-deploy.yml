@@ -1,0 +1,99 @@
+# Publish to GitHub for review, then deploy main to Lightsail.
+#
+# Every push (any branch) is mirrored to GitHub so other reviewers can see it.
+# Pushes to main then deploy: the Lightsail box pulls main from GitHub,
+# rebuilds, runs the idempotent data migrations and is health-checked.
+#
+# Repo secrets (Settings > Actions > Secrets):
+#   GH_PUSH_TOKEN    GitHub fine-grained token, Contents: read & write on GH_REPO
+#   SSH_PRIVATE_KEY  key that can log in to the Lightsail box
+#   SSH_KNOWN_HOSTS  output of: ssh-keyscan <host>
+#   DEPLOY_USER      login user on the box
+#   DEPLOY_HOST      box address
+# Missing secrets skip that job with a note instead of failing.
+name: github-deploy
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  GH_REPO: vfrdirk/tregocon_games
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.24.3
+  APP_DIR: /opt/tregocon
+  HEALTH_URL: https://play.tregocon.games/api/health
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  github:
+    runs-on: host
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Never publish a leaked secret: same gitleaks check as peach-ci, run here
+      # because a separate workflow can't wait on peach-ci's job.
+      - name: gitleaks
+        run: |
+          cfg=""; [ -f .gitleaks.toml ] && cfg="--config /repo/.gitleaks.toml"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/repo -w /repo "$GITLEAKS_IMAGE" \
+            git /repo $cfg --redact --no-banner
+      - name: push to GitHub
+        id: push
+        env:
+          GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
+          REF: ${{ github.ref_name }}
+        run: |
+          if [ -z "$GH_PUSH_TOKEN" ]; then
+            echo "GH_PUSH_TOKEN is not set: nothing pushed to GitHub."; echo "pushed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # Token goes in an auth header via env, never into the remote URL or logs.
+          AUTH=$(printf 'x-access-token:%s' "$GH_PUSH_TOKEN" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $AUTH" \
+            push "https://github.com/$GH_REPO.git" "HEAD:refs/heads/$REF"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: github
+    if: github.ref == 'refs/heads/main' && needs.github.outputs.pushed == 'true'
+    runs-on: host
+    steps:
+      - name: deploy to Lightsail
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          SHA: ${{ github.sha }}
+        run: |
+          for v in SSH_PRIVATE_KEY SSH_KNOWN_HOSTS DEPLOY_USER DEPLOY_HOST; do
+            [ -n "${!v}" ] || { echo "secret $v is not set: nothing deployed."; exit 0; }
+          done
+          D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$D/key"; chmod 600 "$D/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$D/known_hosts"
+          ssh -i "$D/key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$D/known_hosts" -o BatchMode=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "APP_DIR=$APP_DIR SHA=$SHA bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "$APP_DIR"
+          git fetch --quiet origin main
+          git checkout --quiet main
+          git reset --quiet --hard origin/main   # .env and volumes are untracked, so they're kept
+          echo "box is at $(git rev-parse --short HEAD), expected ${SHA:0:7}"
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "GitHub main isn't the commit being deployed"; exit 1; }
+          C="docker compose -f docker-compose.prod.yml --env-file .env"
+          $C up -d --build
+          for i in $(seq 1 30); do $C exec -T backend python -c "import app.main" >/dev/null 2>&1 && break; sleep 2; done
+          $C exec -T backend python -m app.migrate_edgewood_lodges --apply
+          REMOTE
+      - name: health check
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS -m 10 "$HEALTH_URL"; then echo; exit 0; fi
+            sleep 6
+          done
+          echo "site did not come back healthy"; exit 1
