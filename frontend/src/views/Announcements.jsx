@@ -39,8 +39,8 @@ export default function Announcements({ user }) {
       </div>
       {isAdmin && (
         <form className="card" onSubmit={post}>
-          <textarea placeholder="Post an announcement (organizers only)" value={body} onChange={(e) => setBody(e.target.value)} />
-          <label className="night"><input type="checkbox" checked={toDiscord} onChange={(e) => setToDiscord(e.target.checked)} /> Also post to Discord</label>
+          <label>New announcement<textarea value={body} onChange={(e) => setBody(e.target.value)} /></label>
+          <label className="switch-row"><span>Also post to Discord</span><input type="checkbox" checked={toDiscord} onChange={(e) => setToDiscord(e.target.checked)} /></label>
           <button type="submit">Post</button>
           {note && <p className="ok">{note}</p>}
         </form>

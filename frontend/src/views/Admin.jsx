@@ -299,7 +299,7 @@ export default function Admin() {
             <React.Fragment key={b.id}>
             {lodge !== prevLodge && <div className="group-label">{lodge}</div>}
             <div key={b.id} className="booking">
-              <div><strong>{b.user}</strong> <span className="muted">{b.email}{b.phone ? ` · ${b.phone}` : ''}</span></div>
+              <div><strong>{b.user}</strong>{b.commitment === 'maybe' && <span className="badge" style={{ marginLeft: '.4rem' }}>maybe</span>} <span className="muted">{b.email}{b.phone ? `, ${b.phone}` : ''}</span></div>
               <div>{b.room_label || b.room} · {b.nights.map((n) => n[0].toUpperCase() + n.slice(1)).join(', ')} · ${(b.cost_cents / 100).toFixed(2)}{' '}
                 <select className="paysel" aria-label={`Payment for ${b.user}`} value={b.payment} onChange={(e) => setPaid(b, e.target.value)}>
                   <option value="unpaid">Not paid</option>

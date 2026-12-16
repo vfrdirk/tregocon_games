@@ -11,6 +11,7 @@ import Admin from './views/Admin.jsx';
 import Privacy from './views/Privacy.jsx';
 import Account from './views/Account.jsx';
 import ResetPassword from './views/ResetPassword.jsx';
+import { Meeple, Bed, Plate, Die, Camera, Menu } from './icons.jsx';
 
 function fmtDate(iso) {
   if (!iso) return null;
@@ -25,6 +26,7 @@ function EventBanner({ ev, state }) {
   const regClose = fmtDate(ev.closes_at);
   return (
     <div className="event-banner">
+      <Meeple className="mark" style={{ color: 'var(--brass)' }} />
       <h2>{ev.name}</h2>
       {ev.resort_name && <p className="resort">{ev.resort_name}</p>}
       {start && end && <p className="dates">📅 {start} – {end}</p>}
@@ -92,9 +94,9 @@ export default function App() {
             <p className="muted" style={{ textAlign: 'center' }}>Already have an account? <a href="#" onClick={(e) => { e.preventDefault(); setShowRegister(false); }}>Log in</a></p>
           </>
         )}
-        <p className="muted" style={{ textAlign: 'center' }}>
+        <p className="legal">
           <a href="#" onClick={(e) => { e.preventDefault(); setView(view === 'privacy' ? 'lodging' : 'privacy'); }}>
-            {view === 'privacy' ? 'Back' : 'Privacy Policy'}
+            {view === 'privacy' ? 'Back to log in' : 'Privacy policy'}
           </a>
         </p>
       </div>
@@ -102,11 +104,11 @@ export default function App() {
   }
 
   const tabs = [
-    { id: 'lodging', label: 'Lodging', icon: '🛏' },
-    { id: 'meals', label: 'Meals', icon: '🍽' },
-    { id: 'games', label: 'Games', icon: '🎲' },
-    { id: 'photos', label: 'Photos', icon: '📷' },
-    { id: 'more', label: 'More', icon: '☰' },
+    { id: 'lodging', label: 'Lodging', icon: <Bed /> },
+    { id: 'meals', label: 'Meals', icon: <Plate /> },
+    { id: 'games', label: 'Games', icon: <Die /> },
+    { id: 'photos', label: 'Photos', icon: <Camera /> },
+    { id: 'more', label: 'More', icon: <Menu /> },
   ];
   const moreViews = ['more', 'announcements', 'account', 'dashboard', 'privacy'];
   const go = (v) => { setView(v); window.scrollTo(0, 0); };
@@ -114,7 +116,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <h1>TregoCon</h1>
+        <h1 className="brand"><Meeple />TregoCon</h1>
         <span className="page-title" aria-hidden="true" />
         <button className="who-name" onClick={() => go('account')} aria-label="Your account">{user.display_name}</button>
       </header>
@@ -123,7 +125,7 @@ export default function App() {
           const active = t.id === 'more' ? moreViews.includes(view) : view === t.id;
           return (
             <button key={t.id} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined} onClick={() => go(t.id)}>
-              <span className="tab-icon" aria-hidden="true">{t.icon}</span>
+              {t.icon}
               <span className="tab-label">{t.label}</span>
             </button>
           );

@@ -27,8 +27,8 @@ export default function ResetPassword({ token, onDone }) {
         </>
       ) : (
         <>
-          <input type="password" autoComplete="new-password" placeholder="new password (8+ characters)" value={pw} onChange={(e) => setPw(e.target.value)} />
-          <input type="password" autoComplete="new-password" placeholder="new password again" value={pw2} onChange={(e) => setPw2(e.target.value)} />
+          <label>New password <span className="muted small">(8 or more characters)</span><input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+          <label>Type it again<input type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></label>
           <button type="submit">Set password</button>
         </>
       )}

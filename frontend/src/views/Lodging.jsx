@@ -15,6 +15,19 @@ const BED = {
 };
 const FLOOR = { upstairs: 'upstairs', main: 'main floor', down: 'downstairs' };
 const bed = (b) => BED[b] || b;
+// A calendar file for the weekend, so it lands in people's phone calendars.
+function icsHref(ev, room) {
+  const stamp = (iso) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const esc = (t) => String(t || '').replace(/[\\;,]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
+  const lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TregoCon//Lodging//EN', 'BEGIN:VEVENT',
+    `UID:tregocon-${ev.year || ''}@play.tregocon.games`, `DTSTAMP:${stamp(new Date().toISOString())}`,
+    `DTSTART:${stamp(ev.event_start)}`, `DTEND:${stamp(ev.event_end)}`,
+    `SUMMARY:${esc(ev.name || 'TregoCon')}`, `LOCATION:${esc(ev.resort_name || '')}`,
+    `DESCRIPTION:${esc(`Your room: ${room}\nhttps://play.tregocon.games`)}`, 'END:VEVENT', 'END:VCALENDAR',
+  ];
+  return 'data:text/calendar;charset=utf-8,' + encodeURIComponent(lines.join('\r\n'));
+}
 const fmtDay = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : '');
 // Admin notes like "(floor to confirm)" are for organizers, not members.
 const cleanNote = (n) => (n || '')
@@ -86,6 +99,7 @@ export default function Lodging() {
   // step 2/3
   const [fitOnly, setFitOnly] = useState(true);
   const [chosen, setChosen] = useState(null);
+  const [maybe, setMaybe] = useState(false);
   const [bunkRoom, setBunkRoom] = useState('');
   const [openTaken, setOpenTaken] = useState({});
   const [openFull, setOpenFull] = useState({});
@@ -152,11 +166,11 @@ export default function Lodging() {
     try {
       const r = await api('/api/lodging/reserve', {
         method: 'POST',
-        body: { room_id: chosen.id, nights, commitment_status: 'committed', companions,
+        body: { room_id: chosen.id, nights, commitment_status: maybe ? 'maybe' : 'committed', companions,
           bunk_companions: bunkKids, bunk_room_id: bunkKids.length ? Number(bunkRoom) : null },
       });
-      setChosen(null);
-      setMsg(`Booked ${chosen.label}! ${money(r.cost_cents)} total. A confirmation email is on its way.`);
+      setChosen(null); setMaybe(false);
+      setMsg(`Booked ${chosen.label}${maybe ? ' as a maybe' : ''}! ${money(r.cost_cents)} total. A confirmation email is on its way.`);
       setPartner({ on: false, name: '' }); setKids([]); setNights([...NIGHTS]);
       await load();
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -193,6 +207,14 @@ export default function Lodging() {
       setMsg(`Booking updated: ${money(r.cost_cents)} total. A confirmation email is on its way.`);
       stopEdit(); await load();
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const setCommit = async (c) => {
+    setErr('');
+    try {
+      await api('/api/lodging/reserve', { method: 'PUT', body: { nights: mine.nights, companions: mine.companions || [],
+        bunk_companions: mine.bunk_companions || [], bunk_room_id: mine.bunk_room_id || null, commitment_status: c } });
+      setMsg(c === 'committed' ? "Great, you're confirmed." : 'Marked as a maybe.'); await load();
+    } catch (e) { setErr(e.message); }
   };
   const release = async () => {
     setBusy(true);
@@ -258,6 +280,7 @@ export default function Lodging() {
         <div className="card your-room">
           <h3>Your room</h3>
           <div className="room-name">{mine.room_label}</div>
+          {mine.commitment === 'maybe' && <div className="small" style={{ color: 'var(--brass)' }}>You're down as a maybe. <button type="button" className="linklike" style={{ padding: 0, minHeight: 0 }} onClick={() => setCommit('committed')}>I'm coming for sure</button></div>}
           <div className="muted">
             {mine.nights.map((n) => LABEL[n]).join(', ')} · lodging {money(mine.cost_cents)}
           </div>
@@ -278,6 +301,9 @@ export default function Lodging() {
             )}
           </div>
 
+          {ev.event_start && ev.event_end && (
+            <p className="small"><a href={icsHref(ev, mine.room_label)} download="tregocon.ics">Add the weekend to your calendar</a></p>
+          )}
           {!editing && !confirmRelease && (
             <div className="btnrow">
               <button onClick={startEdit}>Change nights or people</button>
@@ -393,7 +419,7 @@ export default function Lodging() {
             {lg.rooms.filter((r) => r.occupants.length).map((r) => (
               <div key={r.id} className="taken-row">
                 <span>{r.label}</span>
-                <span className="muted">{r.occupants.map((o) => o.display_name + (o.is_guest && o.guest_of ? ` (with ${o.guest_of})` : '')).join(', ')}</span>
+                <span className="muted">{r.occupants.map((o) => o.display_name + (o.is_guest && o.guest_of ? ` (with ${o.guest_of})` : '') + (!o.is_guest && o.commitment === 'maybe' ? ' (maybe)' : '')).join(', ')}</span>
               </div>
             ))}
           </div>
@@ -411,6 +437,12 @@ export default function Lodging() {
               {chosen.kind !== 'bunk' && kidsInBunk.length > 0 && ` · in a bunk room: ${kidsInBunk.map((k) => k.name.trim()).join(', ')}`}
             </div>
             {chosen.kind !== 'bunk' && kidsInBunk.length > 0 && bunkPicker(kidsInBunk.length)}
+            <div className="field-label">Are you sure you're coming?</div>
+            <div className="seg" role="group" aria-label="How sure are you">
+              <button type="button" className={!maybe ? 'on' : ''} onClick={() => setMaybe(false)}>Yes, I'm coming</button>
+              <button type="button" className={maybe ? 'on' : ''} onClick={() => setMaybe(true)}>Maybe</button>
+            </div>
+            {maybe && <p className="muted small">The room is still yours. Organizers see you as a maybe; switch to "coming" any time from Your room.</p>}
             <div className="total">Total <strong>{money(total)}</strong></div>
             {err && <p className="err" role="alert">{err}</p>}
             <button className="big" disabled={busy || (chosen.kind !== 'bunk' && kidsInBunk.length > 0 && !bunkRoom)} onClick={book}>
