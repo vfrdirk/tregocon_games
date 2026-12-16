@@ -4,11 +4,11 @@ export default function Privacy() {
   return (
     <div className="card" style={{ maxWidth: 760, margin: '1.5rem auto' }}>
       <h2>Privacy Policy — TregoCon</h2>
-      <p className="muted">Last updated: 2026-08-24</p>
+      <p className="muted">Last updated: 2026-12-16</p>
 
       <h3>What we collect</h3>
       <ul>
-        <li><strong>Account:</strong> your display name, email address, and (optionally) a phone number you provide.</li>
+        <li><strong>Account:</strong> your display name and email address. We don't collect phone numbers.</li>
         <li><strong>Event participation:</strong> lodging room selections, meal choices, and game sessions you join.</li>
         <li><strong>Photos:</strong> images you upload to the shared photo gallery, plus the attendees and games you tag in them.</li>
       </ul>
@@ -20,21 +20,19 @@ export default function Privacy() {
         We do <strong>not</strong> use your information for marketing or any purpose unrelated to the event.
       </p>
 
-      <h3>Email &amp; SMS</h3>
+      <h3>Email &amp; Discord</h3>
       <p>
-        Email notifications are sent through Amazon SES. SMS notifications are sent through Twilio.
-        These are the only third-party processors involved, and they handle your contact details solely to deliver
-        the messages described above.
+        Email is sent through <strong>Resend</strong>, which handles your name and email address only to deliver
+        TregoCon messages: account approval, password resets, booking confirmations and changes, and the
+        registration-opening notice. We don't send newsletters or marketing.
       </p>
-      <ul>
-        <li><strong>Mobile numbers are not shared.</strong> We do not sell, rent, or share your mobile number with any third party or affiliate for marketing or any other purpose.</li>
-        <li><strong>Message frequency:</strong> SMS is used only for TregoCon event notifications — typically a handful of messages per event (account approval, registration opening, and occasional announcements), roughly 1–5 messages total.</li>
-        <li><strong>Message and data rates may apply.</strong> Standard message and data rates from your mobile carrier may apply to any SMS we send.</li>
-        <li>You can opt out of SMS at any time by replying <strong>STOP</strong> to a message, or by removing your phone number from your account settings.</li>
-      </ul>
+      <p>
+        Organizer announcements are also posted to the group's <strong>Discord</strong> channel. Those posts contain
+        only the announcement text, never your personal details. We don't send text messages.
+      </p>
 
       <h3>Sharing</h3>
-      <p>We do <strong>not</strong> sell or share your personal data with any third party beyond the email/SMS processors above.</p>
+      <p>We do <strong>not</strong> sell or share your personal data with any third party beyond the email processor above.</p>
 
       <h3>Photos</h3>
       <p>Uploaded photos are visible to registered users of the site. You may delete your own photos at any time.</p>

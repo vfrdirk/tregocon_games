@@ -21,7 +21,7 @@ docker compose up --build
 - [ ] M6 Meals + ledger
 - [ ] M7 Games (interactive On-Deck)
 - [ ] M8 Config portal
-- [ ] M9 Notifications (SES + Twilio)
+- [x] M9 Notifications (Resend email + Discord announcements; no SMS)
 - [ ] M10 Sandbox validation
 - [ ] M11 Deploy to Lightsail + play.tregocon.games
 

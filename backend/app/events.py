@@ -131,7 +131,7 @@ def comms_status(user: User = Depends(get_current_user), db: DBSession = Depends
     if user.status != UserStatus.admin:
         raise HTTPException(status_code=403, detail="Admin only")
     return {"email_enabled": comms.email.enabled, "email_provider": comms.email.name,
-            "email_from": comms.email.from_email, "sms_enabled": comms.sms.enabled,
+            "email_from": comms.email.from_email,
             "discord_enabled": comms.discord.enabled}
 
 

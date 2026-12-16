@@ -1,7 +1,7 @@
-"""Notifications: email (Resend, or AWS SES as a fallback), SMS (Twilio) and
-Discord (channel webhook).
+"""Notifications: email (Resend, or AWS SES as a fallback) and Discord
+(channel webhook). There is no SMS.
 
-The rest of the app calls comms.send_email / comms.send_sms / comms.post_discord.
+The rest of the app calls comms.send_email / comms.post_discord.
 A channel with no credentials is DISABLED and its messages are only logged, so
 the app runs anywhere without accounts. Sending happens on a background thread
 and never raises into a request: a mail outage can't break a booking.
@@ -92,48 +92,6 @@ class DiscordProvider:
         return True
 
 
-class SmsProvider:
-    def __init__(self):
-        self.name = "twilio"
-        self.enabled = bool(os.environ.get("TWILIO_ACCOUNT_SID") and os.environ.get("TWILIO_AUTH_TOKEN"))
-        self._client = None
-
-    def _get_client(self):
-        if self._client is None:
-            from twilio.rest import Client
-            self._client = Client(os.environ["TWILIO_ACCOUNT_SID"], os.environ["TWILIO_AUTH_TOKEN"])
-        return self._client
-
-    def send(self, to: str, body: str) -> bool:
-        if not self.enabled:
-            logger.info("[sms:disabled] to=%s body=%s", to, body[:80])
-            return False
-        from_number = _normalize_phone(os.environ.get("TWILIO_FROM_NUMBER"))
-        if not from_number:
-            logger.error("[sms] TWILIO_FROM_NUMBER not set; cannot send")
-            return False
-        to_number = _normalize_phone(to)
-        if not to_number:
-            logger.error("[sms] invalid destination number: %r", to)
-            return False
-        self._get_client().messages.create(to=to_number, from_=from_number, body=body)
-        return True
-
-
-def _normalize_phone(num: str) -> str:
-    """Coerce to E.164. Accepts +, 1-prefix, or bare 10-digit US numbers."""
-    if not num:
-        return ""
-    s = num.strip().replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
-    if s.startswith("+"):
-        return s
-    if s.startswith("1") and len(s) == 11:
-        return "+" + s
-    if len(s) == 10:
-        return "+1" + s
-    return "+" + s
-
-
 def _in_background(fn, *args):
     def run():
         try:
@@ -146,16 +104,11 @@ def _in_background(fn, *args):
 class Comms:
     def __init__(self):
         self.email = EmailProvider()
-        self.sms = SmsProvider()
         self.discord = DiscordProvider()
 
     def send_email(self, to, subject, body):
         _in_background(self.email.send, to, subject, body)
         return self.email.enabled
-
-    def send_sms(self, to, body):
-        _in_background(self.sms.send, to, body)
-        return self.sms.enabled
 
     def post_discord(self, content):
         _in_background(self.discord.send, content)

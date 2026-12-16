@@ -51,6 +51,13 @@ def upgrade_schema():
             for v in _PG_ENUM_VALUES:
                 if v not in existing:
                     conn.execute(text(f"ALTER TYPE bedconfig ADD VALUE IF NOT EXISTS '{v}'"))
+        # SMS was dropped: don't keep phone numbers nobody uses any more. Only
+        # touches rows that still have one, so it's a no-op after the first run.
+        cols = {r[0] for r in conn.execute(text(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'"))}
+        if {"phone", "sms_opt_in"} <= cols:
+            conn.execute(text("UPDATE users SET phone = NULL, sms_opt_in = FALSE "
+                              "WHERE phone IS NOT NULL OR sms_opt_in"))
         for table, column, stmt in _PG_COLUMNS:
             if not conn.execute(text(
                     "SELECT 1 FROM information_schema.columns WHERE table_name = :t AND column_name = :c"),

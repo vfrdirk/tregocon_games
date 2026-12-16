@@ -296,7 +296,6 @@ export default function Admin() {
           <h3>Comms channels</h3>
           <p>Email ({comms.email_provider}): <strong>{comms.email_enabled ? `LIVE, from ${comms.email_from}` : 'disabled (no RESEND_API_KEY)'}</strong></p>
           <p>Discord: <strong>{comms.discord_enabled ? 'LIVE' : 'disabled (no DISCORD_WEBHOOK_URL)'}</strong></p>
-          <p>SMS (Twilio): <strong>{comms.sms_enabled ? 'LIVE' : 'disabled (no Twilio creds)'}</strong></p>
         </div>
       )}
     </div>

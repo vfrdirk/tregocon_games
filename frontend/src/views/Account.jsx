@@ -4,8 +4,6 @@ import { api } from '../api.js';
 export default function Account({ onLogin }) {
   const [me, setMe] = useState(null);
   const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [optIn, setOptIn] = useState(false);
   const [pw, setPw] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -13,15 +11,14 @@ export default function Account({ onLogin }) {
 
   const load = async () => {
     const m = await api('/api/auth/me');
-    setMe(m); setName(m.display_name || ''); setPhone(m.phone || '');
-    setOptIn(m.sms_opt_in !== false);
+    setMe(m); setName(m.display_name || '');
   };
   useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
 
   const save = async (e) => {
     e.preventDefault(); setMsg(''); setErr('');
     try {
-      const body = { display_name: name, phone, sms_opt_in: optIn };
+      const body = { display_name: name };
       if (pw) body.password = pw;
       const r = await api('/api/auth/me', { method: 'PUT', body });
       setMe(r); setMsg('Saved'); setPw('');
@@ -46,13 +43,6 @@ export default function Account({ onLogin }) {
       <form onSubmit={save}>
         <label>Display name
           <input value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label>Mobile number (for SMS)
-          <input placeholder="+16125551234" value={phone} onChange={(e) => setPhone(e.target.value)} />
-        </label>
-        <label className="row">
-          <input type="checkbox" checked={optIn} onChange={(e) => setOptIn(e.target.checked)} />
-          <span>Receive SMS notifications (event updates only)</span>
         </label>
         <label>New password (leave blank to keep)
           <input type="password" placeholder="min 8 chars" value={pw} onChange={(e) => setPw(e.target.value)} />
