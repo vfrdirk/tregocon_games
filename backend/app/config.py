@@ -21,6 +21,7 @@ from .models import (
 )
 from .auth import get_current_user
 from .security import client_ip, UPLOADS_PER_IP
+from .comms import comms
 from .lodging import active_event
 
 router = APIRouter(prefix="/api", tags=["config"])
@@ -258,6 +259,7 @@ def set_user_status(user_id: int, payload: UserMgmtIn, user: User = Depends(get_
 # ---------- announcements ----------
 class AnnounceIn(BaseModel):
     body: str
+    discord: bool = False  # also post it to the group's Discord channel
 
 
 @router.post("/announcements")
@@ -270,10 +272,11 @@ def post_announcement(payload: AnnounceIn, user: User = Depends(get_current_user
     ev = active_event(db)
     if not ev:
         raise HTTPException(status_code=404, detail="No active event")
-    a = Announcement(event_id=ev.id, author_id=user.id, body=payload.body)
+    a = Announcement(event_id=ev.id, author_id=user.id, body=payload.body.strip())
     db.add(a)
     db.commit()
-    return {"status": "ok", "id": a.id}
+    posted = comms.post_discord(f"**{ev.name} announcement:** {a.body}") if payload.discord else False
+    return {"status": "ok", "id": a.id, "discord": posted}
 
 
 @router.get("/announcements")

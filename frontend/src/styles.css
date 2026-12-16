@@ -156,3 +156,9 @@ main { max-width:1000px; padding:1rem; }
 .companion select { width:auto; }
 .ann-meta { font-size:.8rem; margin-top:.2rem; }
 .badge { display:inline-block; background:var(--accent); color:#16251f; border-radius:4px; padding:0 .35rem; font-size:.72rem; font-weight:700; }
+.btnrow { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; margin-top:.5rem; }
+.btnrow select { width:auto; }
+button.secondary { background:transparent; border:1px solid var(--border); color:var(--txt); }
+button.danger { background:var(--err); color:#16251f; }
+.confirm { border:1px solid var(--err); border-radius:8px; padding:.6rem; margin-top:.5rem; }
+.booking { border-top:1px solid var(--border); padding:.6rem 0; }

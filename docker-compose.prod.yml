@@ -30,6 +30,11 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       # HTTPS-only session cookie and no public API docs in production.
       SECURE_COOKIE: "true"
+      # Email (Resend) and Discord announcements; written into .env by the deploy
+      # from Forgejo secrets. Empty = that channel is off.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: "${EMAIL_FROM:-TregoCon <noreply@notify.tregocon.games>}"
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       ENABLE_API_DOCS: "false"
       SES_REGION: ${SES_REGION}
       SES_FROM_EMAIL: ${SES_FROM_EMAIL}
