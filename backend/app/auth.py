@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session as DBSession
 from .db import get_db
 from .models import User, UserStatus, Session, Photo, Reservation, MealRSVP, GameSignup
 from .comms import comms, tpl_welcome_pending, tpl_approved, tpl_reset
-from .security import client_ip, AUTH_PER_IP, LOGIN_FAILS_PER_EMAIL
+from .security import client_ip, AUTH_PER_IP, LOGIN_FAILS_PER_EMAIL, ACCOUNT_EMAILS_PER_ADDRESS
 
 logger = logging.getLogger("tregocon.auth")
 
@@ -155,10 +155,13 @@ def register(payload: RegisterIn, request: Request, db: DBSession = Depends(get_
         # let anyone reset any password (admin included) just by knowing the
         # email. Reply exactly as for a new signup so the form doesn't reveal
         # who has an account, and tell the real owner.
-        comms.send_email(existing.email, "TregoCon: someone tried to register with your email",
-                         "Someone just tried to create a TregoCon account with this email address. "
-                         "Your account was not changed. If it was you, log in or use "
-                         "\"Forgot password\" instead. If not, you can ignore this message.")
+        key = "tried:" + existing.email.lower()
+        if not ACCOUNT_EMAILS_PER_ADDRESS.blocked(key):
+            ACCOUNT_EMAILS_PER_ADDRESS.hit(key)
+            comms.send_email(existing.email, "TregoCon: someone tried to register with your email",
+                             "Someone just tried to create a TregoCon account with this email address. "
+                             "Your account was not changed. If it was you, log in or use "
+                             "\"Forgot password\" instead. If not, you can ignore this message.")
         return PENDING_MSG
     user = User(
         email=email,
@@ -307,7 +310,11 @@ def approve(payload: ApproveIn, user: User = Depends(get_current_user), db: DBSe
 def reset_request(payload: ResetRequestIn, request: Request, db: DBSession = Depends(get_db)):
     AUTH_PER_IP.check(client_ip(request))
     user = find_user_by_email(db, payload.email)
-    if user:
+    # At most 3 reset emails per address per hour, whatever the IP: the reply is the
+    # same either way, so this reveals nothing.
+    key = "reset:" + (payload.email or "").strip().lower()
+    if user and not ACCOUNT_EMAILS_PER_ADDRESS.blocked(key):
+        ACCOUNT_EMAILS_PER_ADDRESS.hit(key)
         tok = secrets.token_urlsafe(24)
         user.reset_token = tok
         user.reset_token_expires = datetime.utcnow() + timedelta(hours=1)

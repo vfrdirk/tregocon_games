@@ -218,6 +218,7 @@ def availability(user: User = Depends(get_current_user), db: DBSession = Depends
                   "event_start": ev.event_start.isoformat() if ev.event_start else None,
                   "event_end": ev.event_end.isoformat() if ev.event_end else None,
                   "opens_at": ev.registration_opens_at.isoformat() if ev.registration_opens_at else None,
+                  "closes_at": ev.registration_closes_at.isoformat() if ev.registration_closes_at else None,
                   "rate_per_night_cents": rate},
         "private_rooms_total": len(priv),
         "private_rooms_left": left,
