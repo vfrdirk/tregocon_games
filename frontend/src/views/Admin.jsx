@@ -171,11 +171,11 @@ export default function Admin() {
         <div className="card">
           <h3>Users</h3>
           <table>
-            <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Set</th><th>Remove</th></tr></thead>
+            <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Status</th><th>Set</th><th>Remove</th></tr></thead>
             <tbody>
               {users.map((u) => (
                 <tr key={u.id}>
-                  <td>{u.display_name}</td><td>{u.email}</td><td>{u.status}</td>
+                  <td>{u.display_name}</td><td>{u.email}</td><td>{u.phone || ''}</td><td>{u.status}</td>
                   <td>
                     <select id={`ustat-${u.id}`} defaultValue={u.status}>
                       <option value="pending">Pending</option>
@@ -256,10 +256,12 @@ export default function Admin() {
         <div className="card">
           <h3>Bookings ({bookings.length})</h3>
           <p className="muted">Move someone to another room or release their booking. They get an email either way.</p>
+          <p><a href="/api/admin/roster.csv">Download roster (CSV)</a> <span className="muted">· names, email, phone, rooms, nights and totals for the resort or check-in</span></p>
           {bookings.length === 0 && <p className="muted">No bookings yet.</p>}
           {bookings.map((b) => (
             <div key={b.id} className="booking">
-              <div><strong>{b.user}</strong> · {b.room} · {b.nights.join(', ')} · ${(b.cost_cents / 100).toFixed(2)} · {b.payment}</div>
+              <div><strong>{b.user}</strong> <span className="muted">{b.email}{b.phone ? ` · ${b.phone}` : ''}</span></div>
+              <div>{b.room} · {b.nights.join(', ')} · ${(b.cost_cents / 100).toFixed(2)} · {b.payment}</div>
               {(b.companions.length > 0 || b.bunk_companions.length > 0) && (
                 <div className="muted">
                   {b.companions.length > 0 && `With: ${b.companions.join(', ')}`}
@@ -296,7 +298,6 @@ export default function Admin() {
           <h3>Comms channels</h3>
           <p>Email ({comms.email_provider}): <strong>{comms.email_enabled ? `LIVE, from ${comms.email_from}` : 'disabled (no RESEND_API_KEY)'}</strong></p>
           <p>Discord: <strong>{comms.discord_enabled ? 'LIVE' : 'disabled (no DISCORD_WEBHOOK_URL)'}</strong></p>
-          <p>SMS (Twilio): <strong>{comms.sms_enabled ? 'LIVE' : 'disabled (no Twilio creds)'}</strong></p>
         </div>
       )}
     </div>

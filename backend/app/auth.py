@@ -1,8 +1,8 @@
 """Auth: registration, admin approval, login (DB-backed sessions), password reset.
 
 Sessions are server-side DB rows keyed by a random token in an httpOnly
-cookie, so logout/revoke are real (delete the row). Email/SMS go through
-app.comms (AWS SES / Twilio); if creds are absent they're logged, not sent.
+cookie, so logout/revoke are real (delete the row). Email goes through
+app.comms (Resend); if it isn't configured, messages are logged, not sent.
 """
 import logging
 import os
@@ -68,6 +68,17 @@ def clean_display_name(db: DBSession, name: str, exclude_user_id: int = None) ->
     return name
 
 
+def clean_phone(phone: str):
+    """Optional contact number: digits plus a leading +, spaces, dashes, dots, parens."""
+    phone = " ".join((phone or "").split())
+    if not phone:
+        return None
+    digits = sum(ch.isdigit() for ch in phone)
+    if len(phone) > 25 or digits < 7 or any(not (ch.isdigit() or ch in "+-(). ") for ch in phone):
+        raise HTTPException(status_code=422, detail="That doesn't look like a phone number")
+    return phone
+
+
 def end_sessions(db: DBSession, user_id: int, keep_token: str = None):
     q = db.query(Session).filter(Session.user_id == user_id)
     if keep_token:
@@ -105,8 +116,7 @@ class RegisterIn(BaseModel):
     email: str
     display_name: str
     password: str
-    phone: str = None
-    sms_opt_in: bool = False  # explicit consent only; never default-on
+    phone: str = None  # optional; organizers only
 
 
 class ApproveIn(BaseModel):
@@ -153,9 +163,8 @@ def register(payload: RegisterIn, request: Request, db: DBSession = Depends(get_
     user = User(
         email=email,
         display_name=clean_display_name(db, payload.display_name),
+        phone=clean_phone(payload.phone),
         password_hash=hash_pw(payload.password),
-        phone=(payload.phone.strip() if payload.phone else None),
-        sms_opt_in=bool(payload.sms_opt_in),  # only True if user explicitly checked
         status=UserStatus.pending,
     )
     db.add(user)
@@ -197,13 +206,12 @@ def logout(request: Request, response: Response, db: DBSession = Depends(get_db)
 @router.get("/me")
 def me(user: User = Depends(get_current_user)):
     return {"id": user.id, "email": user.email, "display_name": user.display_name,
-            "phone": user.phone, "sms_opt_in": user.sms_opt_in, "role": user.status.value}
+            "phone": user.phone, "role": user.status.value}
 
 
 class ProfileIn(BaseModel):
     display_name: str = None
-    phone: str = None
-    sms_opt_in: bool = None
+    phone: str = None  # "" clears it
     password: str = None  # optional; set to change
 
 
@@ -212,9 +220,7 @@ def update_me(payload: ProfileIn, request: Request, user: User = Depends(get_cur
     if payload.display_name is not None and payload.display_name.strip():
         user.display_name = clean_display_name(db, payload.display_name, exclude_user_id=user.id)
     if payload.phone is not None:
-        user.phone = payload.phone.strip() or None
-    if payload.sms_opt_in is not None:
-        user.sms_opt_in = bool(payload.sms_opt_in)
+        user.phone = clean_phone(payload.phone)
     if payload.password:
         if len(payload.password) < MIN_PASSWORD:
             raise HTTPException(status_code=422, detail=f"Password must be at least {MIN_PASSWORD} characters")
@@ -222,7 +228,8 @@ def update_me(payload: ProfileIn, request: Request, user: User = Depends(get_cur
         # log out every other device that was signed in with the old password
         end_sessions(db, user.id, keep_token=request.cookies.get(COOKIE_NAME))
     db.commit()
-    return {"status": "ok", "display_name": user.display_name, "phone": user.phone, "sms_opt_in": user.sms_opt_in}
+    return {"status": "ok", "display_name": user.display_name, "email": user.email,
+            "phone": user.phone, "role": user.status.value}
 
 
 UPLOAD_DIR = "/app/uploads"

@@ -167,11 +167,12 @@ def list_photos(user: User = Depends(get_current_user), db: DBSession = Depends(
 
 @router.delete("/photos/{photo_id}")
 def delete_photo(photo_id: int, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
-    if user.status != UserStatus.admin:
-        raise HTTPException(status_code=403, detail="Admin only")
     p = db.query(Photo).filter(Photo.id == photo_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Photo not found")
+    # The privacy policy promises people can delete their own photos.
+    if user.status != UserStatus.admin and p.uploaded_by != user.id:
+        raise HTTPException(status_code=403, detail="Only the person who uploaded a photo, or an organizer, can delete it")
     # remove the file from the uploads volume
     try:
         fname = p.url.split("/")[-1]
@@ -234,7 +235,8 @@ def list_users(user: User = Depends(get_current_user), db: DBSession = Depends(g
     if user.status != UserStatus.admin:
         raise HTTPException(status_code=403, detail="Admin only")
     users = db.query(User).order_by(User.status, User.email).all()
-    return {"users": [{"id": u.id, "email": u.email, "display_name": u.display_name, "status": u.status.value} for u in users]}
+    return {"users": [{"id": u.id, "email": u.email, "display_name": u.display_name, "phone": u.phone,
+                       "status": u.status.value} for u in users]}
 
 
 class UserMgmtIn(BaseModel):

@@ -486,7 +486,7 @@ def admin_list_reservations(user: User = Depends(get_current_user), db: DBSessio
     for r in db.query(Reservation).filter(Reservation.event_id == ev.id).all():
         room = db.query(Room).filter(Room.id == r.room_id).first()
         bunk = db.query(Room).filter(Room.id == r.bunk_room_id).first() if r.bunk_room_id else None
-        out.append({"id": r.id, "user": r.user.display_name, "email": r.user.email,
+        out.append({"id": r.id, "user": r.user.display_name, "email": r.user.email, "phone": r.user.phone,
                     "room_id": r.room_id, "room": room_title(room) if room else None,
                     "nights": mask_to_nights(r.nights_bitmask), "companions": get_companions(r),
                     "bunk_room": room_title(bunk) if bunk else None, "bunk_companions": get_bunk_companions(r),
@@ -545,3 +545,34 @@ def admin_release_reservation(res_id: int, notify: bool = True, user: User = Dep
     else:
         _release(db, ev, res, by_admin=True)
     return {"status": "ok"}
+
+
+def _csv_safe(v):
+    """Stop spreadsheet apps treating a cell as a formula (CSV injection)."""
+    v = "" if v is None else str(v)
+    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
+@admin_router.get("/roster.csv")
+def admin_roster_csv(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    """Everyone booked, with contact details, for organizers and the resort."""
+    import csv
+    import io
+    from fastapi.responses import Response
+    _admin(user)
+    ev = active_event(db)
+    rows = admin_list_reservations(user, db)["reservations"] if ev else []
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Name", "Email", "Phone", "Room", "Nights", "In the room with them",
+                "Bunk room", "Kids in the bunk room", "People", "Lodging total", "Payment", "Commitment"])
+    for r in rows:
+        people = 1 + len(r["companions"]) + len(r["bunk_companions"])
+        w.writerow([_csv_safe(x) for x in (
+            r["user"], r["email"], r["phone"], r["room"], " ".join(n.capitalize() for n in r["nights"]),
+            "; ".join(r["companions"]), r["bunk_room"] or "", "; ".join(r["bunk_companions"]),
+            people, f"{r['cost_cents'] / 100:.2f}", r["payment"], r["commitment"])])
+    name = f"tregocon-{ev.year if ev else 'roster'}-roster.csv"
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"',
+                             "Cache-Control": "no-store"})

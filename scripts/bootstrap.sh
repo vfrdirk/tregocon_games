@@ -41,13 +41,9 @@ POSTGRES_PASSWORD=CHANGE_ME_strong_password
 POSTGRES_DB=tregocon
 PUBLIC_URL=https://play.tregocon.games
 ACME_EMAIL=you@example.com
-SES_REGION=
-SES_FROM_EMAIL=
-AWS_ACCESS_KEY_ID=
-AWS_SECRET_ACCESS_KEY=
-TWILIO_ACCOUNT_SID=
-TWILIO_AUTH_TOKEN=
-TWILIO_FROM_NUMBER=
+ADMIN_EMAIL=
+EMAIL_FROM=TregoCon <noreply@notify.tregocon.games>
+# RESEND_API_KEY and DISCORD_WEBHOOK_URL are written by the deploy workflow.
 EOF
   echo "!!! EDIT /opt/tregocon/.env with real secrets, then re-run this script's last step."
 fi

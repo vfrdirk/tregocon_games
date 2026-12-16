@@ -22,6 +22,7 @@ export default function Photos({ user }) {
 
   const toggle = (list, setList, id) => setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   const isAdmin = user.role === 'admin';
+  const canDelete = (p) => isAdmin || p.uploaded_by === user.id;
 
   const upload = async (e) => {
     e.preventDefault(); setErr(''); setMsg('');
@@ -39,7 +40,7 @@ export default function Photos({ user }) {
   };
 
   const del = async (id) => {
-    if (!isAdmin) return;
+    if (!canDelete(photos.find((x) => x.id === id) || {})) return;
     if (!confirm('Delete this photo?')) return;
     try { await api(`/api/photos/${id}`, { method: 'DELETE' }); await load(); }
     catch (e) { setErr(e.message); }
@@ -96,7 +97,7 @@ export default function Photos({ user }) {
           <div key={p.id} className={'photo' + (selected.includes(p.id) ? ' sel' : '')}>
             <div className="phototop">
               <input type="checkbox" checked={selected.includes(p.id)} onChange={() => toggleSelect(p.id)} />
-              {isAdmin && <button className="del" onClick={() => del(p.id)} title="Delete">✕</button>}
+              {canDelete(p) && <button className="del" onClick={() => del(p.id)} title="Delete">✕</button>}
             </div>
             <img src={p.url} alt={p.caption || 'event photo'} loading="lazy" onClick={() => setLightbox(p.url)} />
             {p.caption && <div className="cap">{p.caption}</div>}
