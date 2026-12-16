@@ -97,6 +97,8 @@ async def stream(request: Request, user: User = Depends(get_current_user), db: D
     """SSE: pushes the game board as JSON every few seconds (or on change)."""
     ev = active_event(db)
     ev_id = ev.id if ev else None
+    uid = user.id
+    db.rollback()
 
     async def event_gen():
         if not ev_id:
@@ -104,8 +106,17 @@ async def stream(request: Request, user: User = Depends(get_current_user), db: D
             return
         queue = asyncio.Queue()
         _subscribers.add(queue)
+        def snapshot():
+            # End the read transaction right away: this stream stays open for as
+            # long as someone has the Games page up, and an open transaction
+            # holds table locks that block migrations and then every query.
+            try:
+                return json.dumps({"games": _serialize(ev_id, db, uid)})
+            finally:
+                db.rollback()
+
         try:
-            data = json.dumps({"games": _serialize(ev_id, db, user.id)})
+            data = snapshot()
             yield f"data: {data}\n\n"
             while True:
                 if await request.is_disconnected():
@@ -114,7 +125,7 @@ async def stream(request: Request, user: User = Depends(get_current_user), db: D
                     await asyncio.wait_for(queue.get(), timeout=4.0)
                 except asyncio.TimeoutError:
                     pass
-                data = json.dumps({"games": _serialize(ev_id, db, user.id)})
+                data = snapshot()
                 yield f"data: {data}\n\n"
         finally:
             _subscribers.discard(queue)
