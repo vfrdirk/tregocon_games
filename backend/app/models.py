@@ -98,6 +98,11 @@ class Event(Base):
     # Meal pricing (tentative; default $0 — headcount-first).
     meal_price_per_service = Column(Integer, default=0)  # cents
     lodging_rate_per_night = Column(Integer, default=5000)  # cents ($50)
+    # How to pay (shown on each member's booking), e.g. "Venmo @tregocon or cash at check-in"
+    payment_instructions = Column(String, nullable=True)
+    payment_due = Column(DateTime, nullable=True)
+    # Last day the cooks' headcount was auto-posted to Discord (YYYY-MM-DD, event time zone)
+    last_headcount_post = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     lodges = relationship("Lodge", back_populates="event", cascade="all, delete-orphan")
@@ -191,6 +196,8 @@ class MealRSVP(Base):
     id = Column(Integer, primary_key=True)
     meal_option_id = Column(Integer, ForeignKey("meal_options.id"), nullable=False)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    # False when only the member's companions (e.g. kids) eat this meal, not the member.
+    include_self = Column(Boolean, default=True, server_default="true", nullable=False)
     # Named companions (spouse/child) registered for the meal by the account holder.
     # Stored as JSON array of strings (names). Counted in headcount, billed to the account holder.
     companions = Column(String, default="[]")

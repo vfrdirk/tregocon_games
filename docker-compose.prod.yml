@@ -35,6 +35,9 @@ services:
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: "${EMAIL_FROM:-TregoCon <noreply@notify.tregocon.games>}"
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      # Cooks' channel for meal headcounts (daily during event week + on demand)
+      DISCORD_COOKS_WEBHOOK_URL: ${DISCORD_COOKS_WEBHOOK_URL:-}
+      EVENT_TZ: ${EVENT_TZ:-America/Chicago}
       ENABLE_API_DOCS: "false"
       SES_REGION: ${SES_REGION}
       SES_FROM_EMAIL: ${SES_FROM_EMAIL}

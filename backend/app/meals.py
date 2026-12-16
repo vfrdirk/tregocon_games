@@ -6,6 +6,11 @@ admin-configurable). Per-user balance = lodging (nights x $50 x people) + meals
 to reconcile cash/Venmo offline.
 """
 import json
+import logging
+import os
+import threading
+import time
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session as DBSession
@@ -17,6 +22,24 @@ from .models import (
 )
 from .auth import get_current_user
 from .lodging import active_event  # reuse
+from .comms import comms
+
+logger = logging.getLogger("tregocon.meals")
+
+
+def eaters(r: MealRSVP) -> int:
+    """People one RSVP row feeds: the member (unless include_self is off) + companions."""
+    return (1 if r.include_self is not False else 0) + len(json.loads(r.companions or "[]") or [])
+
+
+def meal_label(m: MealOption) -> str:
+    return m.label or m.service.replace("_", " ").title()
+
+
+def sorted_meals(db: DBSession, ev: Event):
+    svc_index = {s: i for i, s in enumerate(MEAL_SERVICES)}
+    return sorted(db.query(MealOption).filter(MealOption.event_id == ev.id).all(),
+                  key=lambda m: svc_index.get(m.service, 99))
 
 router = APIRouter(prefix="/api/meals", tags=["meals"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin-meals"])
@@ -28,16 +51,12 @@ def meal_list(user: User = Depends(get_current_user), db: DBSession = Depends(ge
     ev = active_event(db)
     if not ev:
         return {"event": None, "services": []}
-    opts = db.query(MealOption).filter(MealOption.event_id == ev.id).all()
-    # Deterministic chronological order (avoids Postgres heap-order drift after UPDATE).
-    svc_index = {s: i for i, s in enumerate(MEAL_SERVICES)}
-    opts = sorted(opts, key=lambda m: svc_index.get(m.service, 99))
     out = []
-    for m in opts:
+    for m in sorted_meals(db, ev):
         rows = db.query(MealRSVP).filter(MealRSVP.meal_option_id == m.id).all()
-        cnt = sum(1 + len(json.loads(r.companions or "[]") or []) for r in rows)
+        cnt = sum(eaters(r) for r in rows)
         out.append({"id": m.id, "service": m.service,
-                     "label": m.label or m.service.replace("_", " ").title(),
+                     "label": meal_label(m),
                      "price_cents": m.price, "headcount": cnt,
                      "volunteers": json.loads(m.volunteers or "[]")})
     return {"event": {"year": ev.year, "meal_price_per_service_cents": ev.meal_price_per_service}, "services": out}
@@ -61,51 +80,74 @@ def edit_meal(meal_id: int, payload: dict, user: User = Depends(get_current_user
     return {"status": "ok", "id": m.id, "label": m.label, "volunteers": json.loads(m.volunteers or "[]")}
 
 
-# ---------- user RSVP (toggle set of services) ----------
-class RsvpIn(BaseModel):
-    services: list[str]  # list of service names, e.g. ["thu_dinner","fri_breakfast"]
-    companions: list[str] = []  # named spouse/child also eating these meals
+# ---------- user RSVP: who in your party eats which meal ----------
+def _party(db: DBSession, ev: Event, user: User):
+    """Names in the member's booking (in-room companions, then bunk kids)."""
+    res = db.query(Reservation).filter(Reservation.event_id == ev.id, Reservation.user_id == user.id).first()
+    names = []
+    if res:
+        for raw in (res.companions, res.bunk_companions):
+            for n in (json.loads(raw or "[]") or []):
+                if isinstance(n, str) and n.strip() and n not in names:
+                    names.append(n)
+    return names, bool(res)
 
 
 @router.get("/my")
 def my_meals(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     ev = active_event(db)
     if not ev:
-        return {"rsvps": []}
-    opts = db.query(MealOption).filter(MealOption.event_id == ev.id).all()
-    by_service = {m.service: m.id for m in opts}
+        return {"party": [], "meals": {}}
+    party, booked = _party(db, ev, user)
     mine = db.query(MealRSVP).join(MealOption).filter(
         MealRSVP.user_id == user.id, MealOption.event_id == ev.id).all()
-    seen = set()
-    companions = []
-    for m in mine:
-        for c in (json.loads(m.companions or "[]") or []):
-            if c not in seen:
-                seen.add(c); companions.append(c)
-    return {"rsvps": [m.meal_option.service for m in mine], "companions": companions}
+    meals = {}
+    guests = []
+    for r in mine:
+        comps = [c for c in (json.loads(r.companions or "[]") or []) if isinstance(c, str)]
+        meals[r.meal_option.service] = {"self": r.include_self is not False, "names": comps}
+        guests += [c for c in comps if c not in party and c not in guests]
+    return {"you": user.display_name, "party": party, "guests": guests, "booked": booked, "meals": meals}
 
 
-@router.post("/rsvp")
-def set_rsvp(payload: RsvpIn, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+class MealChoice(BaseModel):
+    self: bool = True
+    names: list[str] = []
+
+
+class MineIn(BaseModel):
+    meals: dict[str, MealChoice]  # service -> who eats it
+
+
+@router.put("/mine")
+def set_my_meals(payload: MineIn, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    """Replace this member's meal sign-ups: for each meal, whether they eat and
+    which of their party (or extra guests) eat too."""
     ev = active_event(db)
     if not ev:
         raise HTTPException(status_code=404, detail="No active event")
-    opts = db.query(MealOption).filter(MealOption.event_id == ev.id).all()
-    by_service = {m.service: m.id for m in opts}
-    # clear existing (flush so the INSERT below can't collide on the unique key)
+    by_service = {m.service: m.id for m in db.query(MealOption).filter(MealOption.event_id == ev.id).all()}
+    for svc in payload.meals:
+        if svc not in by_service:
+            raise HTTPException(status_code=422, detail=f"Unknown meal: {svc}")
     existing = db.query(MealRSVP).join(MealOption).filter(
         MealRSVP.user_id == user.id, MealOption.event_id == ev.id).all()
     for r in existing:
         db.delete(r)
     db.flush()
-    # add selected (each with the same companion list)
-    companions = json.dumps([c.strip() for c in (payload.companions or []) if c.strip()])
-    for svc in payload.services:
-        if svc not in by_service:
-            raise HTTPException(status_code=422, detail=f"Unknown meal service: {svc}")
-        db.add(MealRSVP(meal_option_id=by_service[svc], user_id=user.id, companions=companions))
+    for svc, choice in payload.meals.items():
+        names = []
+        for n in choice.names:
+            n = " ".join((n or "").split())[:60]
+            if n and n not in names:
+                names.append(n)
+        names = names[:12]
+        if not choice.self and not names:
+            continue  # nobody from this household eats it
+        db.add(MealRSVP(meal_option_id=by_service[svc], user_id=user.id,
+                        include_self=bool(choice.self), companions=json.dumps(names)))
     db.commit()
-    return {"status": "ok", "rsvps": payload.services, "companions": json.loads(companions)}
+    return my_meals(user, db)
 
 
 # ---------- per-user ledger ----------
@@ -126,8 +168,8 @@ def my_ledger(user: User = Depends(get_current_user), db: DBSession = Depends(ge
         MealRSVP.user_id == user.id, MealOption.event_id == ev.id).all()
     meal_ids = [m.meal_option_id for m in mine]
     meals = db.query(MealOption).filter(MealOption.id.in_(meal_ids)).all()
-    # each RSVP row covers the user + their companions for that service
-    meals_cents = sum(m.price * (1 + len(json.loads(m_row.companions or "[]") or [])) for m_row in mine for m in meals if m.id == m_row.meal_option_id)
+    # each RSVP row covers the user (if eating) + their companions for that service
+    meals_cents = sum(m.price * eaters(m_row) for m_row in mine for m in meals if m.id == m_row.meal_option_id)
     return {
         "lodging_cents": lodging_cents, "nights": nights,
         "meals_cents": meals_cents, "meal_services": [m.service for m in meals],
@@ -192,7 +234,94 @@ def meals_summary(user: User = Depends(get_current_user), db: DBSession = Depend
     total_owed = 0
     for m in opts:
         rows = db.query(MealRSVP).filter(MealRSVP.meal_option_id == m.id).all()
-        cnt = sum(1 + len(json.loads(r.companions or "[]") or []) for r in rows)
+        cnt = sum(eaters(r) for r in rows)
         out.append({"service": m.service, "headcount": cnt, "price_cents": m.price, "collected_cents": cnt * m.price})
         total_owed += cnt * m.price
     return {"event": {"year": ev.year}, "services": out, "meal_total_owed_cents": total_owed}
+
+
+# ---------- cooks: headcounts to Discord ----------
+EVENT_TZ = os.environ.get("EVENT_TZ", "America/Chicago")
+HEADCOUNT_HOUR = int(os.environ.get("HEADCOUNT_POST_HOUR", "9"))
+
+
+def _now_local():
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(EVENT_TZ)).replace(tzinfo=None)
+    except Exception:  # no tz database: fall back to UTC-6
+        return datetime.utcnow() - timedelta(hours=6)
+
+
+def headcount_text(db: DBSession, ev: Event) -> str:
+    lines = [f"**{ev.name} meal headcounts** (as of {_now_local():%a %b %-d, %-I:%M %p})"]
+    for m in sorted_meals(db, ev):
+        rows = db.query(MealRSVP).filter(MealRSVP.meal_option_id == m.id).all()
+        n = sum(eaters(r) for r in rows)
+        vols = [v.get("dish") or v.get("name") for v in json.loads(m.volunteers or "[]") if v.get("dish") or v.get("name")]
+        lines.append(f"\u2022 {meal_label(m)}: **{n}**" + (f" (bringing: {', '.join(vols)})" if vols else ""))
+    lines.append("Counts change until the meal; ask an organizer for the full list of names.")
+    return "\n".join(lines)
+
+
+def post_headcounts(db: DBSession, ev: Event) -> bool:
+    return comms.post_cooks(headcount_text(db, ev))
+
+
+@admin_router.post("/meals/post-headcounts")
+def admin_post_headcounts(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    if user.status != UserStatus.admin:
+        raise HTTPException(status_code=403, detail="Admin only")
+    ev = active_event(db)
+    if not ev:
+        raise HTTPException(status_code=404, detail="No active event")
+    return {"status": "ok", "posted": post_headcounts(db, ev), "text": headcount_text(db, ev)}
+
+
+@admin_router.get("/meals/eaters")
+def admin_meal_eaters(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    """Who's eating each meal, by household, for the cooks."""
+    if user.status != UserStatus.admin:
+        raise HTTPException(status_code=403, detail="Admin only")
+    ev = active_event(db)
+    if not ev:
+        return {"meals": []}
+    out = []
+    for m in sorted_meals(db, ev):
+        rows = db.query(MealRSVP).filter(MealRSVP.meal_option_id == m.id).all()
+        people = []
+        for r in rows:
+            if r.include_self is not False:
+                people.append(r.user.display_name)
+            people += [f"{c} ({r.user.display_name})" for c in json.loads(r.companions or "[]") or []]
+        out.append({"service": m.service, "label": meal_label(m), "headcount": len(people), "people": sorted(people)})
+    return {"meals": out}
+
+
+def _headcount_loop(session_factory):
+    """Once a day at HEADCOUNT_HOUR (event time zone), from 2 days before the
+    event through its last day, post headcounts to the cooks' Discord channel."""
+    while True:
+        try:
+            now = _now_local()
+            if now.hour == HEADCOUNT_HOUR and comms.cooks_enabled():
+                db = session_factory()
+                try:
+                    ev = active_event(db)
+                    today = now.date()
+                    if (ev and ev.event_start and ev.event_end
+                            and ev.event_start.date() - timedelta(days=2) <= today <= ev.event_end.date()
+                            and ev.last_headcount_post != today.isoformat()):
+                        ev.last_headcount_post = today.isoformat()
+                        db.commit()  # mark first, so a restart can't double-post
+                        post_headcounts(db, ev)
+                        logger.info("posted daily meal headcounts")
+                finally:
+                    db.close()
+        except Exception as e:
+            logger.error("headcount loop: %s", e)
+        time.sleep(60)
+
+
+def start_headcount_scheduler(session_factory):
+    threading.Thread(target=_headcount_loop, args=(session_factory,), daemon=True).start()

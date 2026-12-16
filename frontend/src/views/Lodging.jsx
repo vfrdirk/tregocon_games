@@ -74,6 +74,7 @@ function PartyEditor({ nights, setNights, partner, setPartner, kids, setKids, bu
 export default function Lodging() {
   const [data, setData] = useState(null);
   const [mine, setMine] = useState(null);
+  const [ledger, setLedger] = useState(null);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -94,8 +95,9 @@ export default function Lodging() {
   const [confirmRelease, setConfirmRelease] = useState(false);
 
   const load = async () => {
-    const [av, my] = await Promise.all([api('/api/lodging/availability'), api('/api/lodging/my-reservation')]);
-    setData(av); setMine(my.reservation);
+    const [av, my, lg] = await Promise.all([api('/api/lodging/availability'), api('/api/lodging/my-reservation'),
+      api('/api/meals/ledger/me').catch(() => null)]);
+    setData(av); setMine(my.reservation); setLedger(lg);
   };
   useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
 
@@ -257,10 +259,24 @@ export default function Lodging() {
           <h3>Your room</h3>
           <div className="room-name">{mine.room_label}</div>
           <div className="muted">
-            {mine.nights.map((n) => LABEL[n]).join(', ')} · {money(mine.cost_cents)} · {mine.payment === 'unpaid' ? 'not paid yet' : 'paid'}
+            {mine.nights.map((n) => LABEL[n]).join(', ')} · lodging {money(mine.cost_cents)}
           </div>
           {mine.companions?.length > 0 && <div className="muted">With you: {mine.companions.join(', ')}</div>}
           {mine.bunk_companions?.length > 0 && <div className="muted">In {mine.bunk_room_label}: {mine.bunk_companions.join(', ')}</div>}
+          <div className={'pay' + (mine.payment !== 'unpaid' ? ' paid' : '')}>
+            {mine.payment !== 'unpaid' ? (
+              <div><strong>Paid</strong> <span className="muted">· thanks! ({mine.payment.replace('paid_', '').replace('venmo', 'Venmo')})</span></div>
+            ) : (
+              <>
+                <div className="pay-amount">You owe {money(ledger?.total_cents ?? mine.cost_cents)}</div>
+                {ledger && ledger.meals_cents > 0 && <div className="muted small">Lodging {money(ledger.lodging_cents)} + meals {money(ledger.meals_cents)}</div>}
+                {ev.payment_instructions
+                  ? <div className="pay-instr">{ev.payment_instructions}</div>
+                  : <div className="muted small">An organizer will tell you how to pay.</div>}
+                {ev.payment_due && <div className="muted small">Please pay by {fmtDay(ev.payment_due)}.</div>}
+              </>
+            )}
+          </div>
 
           {!editing && !confirmRelease && (
             <div className="btnrow">

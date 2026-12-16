@@ -29,6 +29,10 @@ def get_db():
 # no locks at all; when an ALTER is needed it gives up after lock_timeout
 # instead of queueing every other query behind it.
 _PG_COLUMNS = [
+    ("events", "payment_instructions", "ALTER TABLE events ADD COLUMN payment_instructions VARCHAR"),
+    ("events", "payment_due", "ALTER TABLE events ADD COLUMN payment_due TIMESTAMP"),
+    ("events", "last_headcount_post", "ALTER TABLE events ADD COLUMN last_headcount_post VARCHAR"),
+    ("meal_rsvps", "include_self", "ALTER TABLE meal_rsvps ADD COLUMN include_self BOOLEAN NOT NULL DEFAULT TRUE"),
     ("rooms", "kind", "ALTER TABLE rooms ADD COLUMN kind VARCHAR NOT NULL DEFAULT 'private'"),
     ("reservations", "bunk_room_id", "ALTER TABLE reservations ADD COLUMN bunk_room_id INTEGER REFERENCES rooms(id)"),
     ("reservations", "bunk_companions", "ALTER TABLE reservations ADD COLUMN bunk_companions VARCHAR DEFAULT '[]'"),

@@ -1,78 +1,108 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
 
-const PRETTY = (s) => s.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const money = (c) => `$${(c / 100).toFixed(2)}`;
 
+// Each meal lists the people in your booking as chips: tap to say who's
+// eating it. Counts go straight to the cooks' headcount.
 export default function Meals() {
   const [list, setList] = useState(null);
-  const [mine, setMine] = useState([]);
-  const [myCompanions, setMyCompanions] = useState([]);
+  const [my, setMy] = useState(null);
   const [ledger, setLedger] = useState(null);
-  const [companion, setCompanion] = useState('');
-  const [msg, setMsg] = useState('');
+  const [guest, setGuest] = useState('');
   const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const load = async () => {
     const [l, m, lg] = await Promise.all([api('/api/meals'), api('/api/meals/my'), api('/api/meals/ledger/me')]);
-    setList(l); setMine(m.rsvps); setMyCompanions(m.companions || []); setLedger(lg);
+    setList(l); setMy(m); setLedger(lg);
   };
   useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
 
-  const toggle = async (svc) => {
-    const next = mine.includes(svc) ? mine.filter((x) => x !== svc) : [...mine, svc];
-    const companions = companion.trim() ? [companion.trim()] : myCompanions;
-    try { await api('/api/meals/rsvp', { method: 'POST', body: { services: next, companions } }); await load(); }
-    catch (e) { setErr(e.message); await load(); }
+  if (!list || !my) return <div className="muted">Loading…</div>;
+  const price = list.event?.meal_price_per_service_cents || 0;
+  const people = [...my.party, ...my.guests.filter((g) => !my.party.includes(g))];
+  const choice = (svc) => my.meals[svc] || { self: false, names: [] };
+
+  const save = async (meals) => {
+    setErr(''); setSaving(true);
+    setMy({ ...my, meals }); // optimistic
+    try {
+      const r = await api('/api/meals/mine', { method: 'PUT', body: { meals } });
+      setMy(r);
+      const [l, lg] = await Promise.all([api('/api/meals'), api('/api/meals/ledger/me')]);
+      setList(l); setLedger(lg);
+    } catch (e) { setErr(e.message); await load(); } finally { setSaving(false); }
+  };
+  const toggle = (svc, who) => {
+    const c = choice(svc);
+    const next = who === null
+      ? { ...c, self: !c.self }
+      : { ...c, names: c.names.includes(who) ? c.names.filter((n) => n !== who) : [...c.names, who] };
+    save({ ...my.meals, [svc]: next });
+  };
+  const everyone = (svc, on) => save({ ...my.meals, [svc]: on ? { self: true, names: [...people] } : { self: false, names: [] } });
+  const addGuest = (e) => {
+    e.preventDefault();
+    const g = guest.trim();
+    if (!g || people.includes(g)) return;
+    setMy({ ...my, guests: [...my.guests, g] });
+    setGuest('');
   };
 
-  if (!list) return <div>Loading…</div>;
-  const price = list.event.meal_price_per_service_cents;
-
   return (
-    <div>
-      <h2>Meals</h2>
-      <p className="muted">Headcount for the cooks — pick what you'll eat. {price > 0 ? `${money(price)}/meal` : 'No charge set yet.'}</p>
-      <div className="card">
-        <div className="mealrow head">
-          <span className="mk"></span>
-          <span className="mname">Meal</span>
-          <span className="mhc">Eating</span>
-        </div>
-        {list.services.map((s) => (
-          <label key={s.id} className={'mealrow' + (mine.includes(s.service) ? ' sel' : '')}>
-            <span className="mk"><input type="checkbox" checked={mine.includes(s.service)} onChange={() => toggle(s.service)} /></span>
-            <span className="mname">{s.label}</span>
-            <span className="mhc">{s.headcount}</span>
-          </label>
-        ))}
-        <div className="companion-box">
-          <label>Add companion (spouse/child) to your meals
-            <input placeholder="Full name" value={companion} onChange={(e) => setCompanion(e.target.value)} />
-          </label>
-          {myCompanions.length > 0 && <p className="muted">Registered companions: {myCompanions.join(', ')}</p>}
-          <p className="muted">Companion eats the same meals you select. Saved when you toggle any meal.</p>
-        </div>
+    <div className="meals">
+      <div className="card status">
+        <div className="status-big">Meals</div>
+        <div className="muted">Tap who's eating each meal so the cooks know how much to make. {price > 0 ? `${money(price)} per person per meal.` : 'No charge set.'}</div>
       </div>
-      <div className="card">
-        <h3>Who's bringing what</h3>
-        {list.services.map((s) => (
-          <div key={s.id} className="mealvol">
-            <strong>{s.label}</strong>
-            {s.volunteers && s.volunteers.length > 0 ? (
-              <ul>{s.volunteers.map((v, i) => <li key={i}>{v.name}{v.dish ? ` — ${v.dish}` : ''}</li>)}</ul>
-            ) : <p className="muted">No dishes signed up yet.</p>}
+      {err && <p className="err" role="alert">{err}</p>}
+      {list.services.map((s) => {
+        const c = choice(s.service);
+        const mineCount = (c.self ? 1 : 0) + c.names.length;
+        const all = c.self && people.every((p) => c.names.includes(p));
+        return (
+          <div key={s.id} className="card meal">
+            <div className="meal-head">
+              <div>
+                <div className="room-name">{s.label}</div>
+                <div className="muted small">{s.headcount} eating{mineCount ? ` · ${mineCount} from you` : ''}</div>
+              </div>
+              {people.length > 0 && (
+                <button type="button" className="secondary small-btn" disabled={saving} onClick={() => everyone(s.service, !all)}>
+                  {all ? 'None of us' : 'All of us'}
+                </button>
+              )}
+            </div>
+            <div className="chips" role="group" aria-label={`Who's eating ${s.label}`}>
+              <button type="button" className={'chip' + (c.self ? ' on' : '')} aria-pressed={c.self} disabled={saving}
+                onClick={() => toggle(s.service, null)}>{my.you || 'You'}</button>
+              {people.map((p) => (
+                <button key={p} type="button" className={'chip' + (c.names.includes(p) ? ' on' : '')} aria-pressed={c.names.includes(p)}
+                  disabled={saving} onClick={() => toggle(s.service, p)}>{p}</button>
+              ))}
+            </div>
+            {s.volunteers && s.volunteers.length > 0 && (
+              <div className="muted small" style={{ marginTop: '.5rem' }}>
+                Bringing: {s.volunteers.map((v) => (v.dish ? `${v.name} (${v.dish})` : v.name)).join(', ')}
+              </div>
+            )}
           </div>
-        ))}
-      </div>
-      {ledger && (
+        );
+      })}
+      <form className="card" onSubmit={addGuest}>
+        <label className="inline-field">Someone eating with you who isn't in your room booking? (a day guest)
+          <input value={guest} onChange={(e) => setGuest(e.target.value)} placeholder="Their name" />
+        </label>
+        <button type="submit" disabled={!guest.trim()} style={{ marginTop: '.4rem' }}>Add to my meal list</button>
+        {!my.booked && <p className="muted small">Once you book a room, the people in your booking show up here automatically.</p>}
+      </form>
+      {ledger && (ledger.lodging_cents > 0 || ledger.meals_cents > 0) && (
         <div className="card">
-          <h3>Your tally</h3>
-          <p>Lodging: {money(ledger.lodging_cents)} · Meals: {money(ledger.meals_cents)} · <strong>Total: {money(ledger.total_cents)}</strong></p>
+          <div className="muted">Lodging {money(ledger.lodging_cents)} · Meals {money(ledger.meals_cents)}</div>
+          <div className="total">Your total <strong>{money(ledger.total_cents)}</strong></div>
         </div>
       )}
-      {msg && <p className="ok">{msg}</p>}
-      {err && <p className="err">{err}</p>}
     </div>
   );
 }

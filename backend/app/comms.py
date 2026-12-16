@@ -77,8 +77,8 @@ class EmailProvider:
 
 
 class DiscordProvider:
-    def __init__(self):
-        self.url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+    def __init__(self, env_var="DISCORD_WEBHOOK_URL"):
+        self.url = os.environ.get(env_var, "").strip()
         self.enabled = self.url.startswith("https://discord.com/api/webhooks/") or \
             self.url.startswith("https://discordapp.com/api/webhooks/")
 
@@ -105,6 +105,7 @@ class Comms:
     def __init__(self):
         self.email = EmailProvider()
         self.discord = DiscordProvider()
+        self.cooks = DiscordProvider("DISCORD_COOKS_WEBHOOK_URL")  # meal headcounts channel
 
     def send_email(self, to, subject, body):
         _in_background(self.email.send, to, subject, body)
@@ -113,6 +114,13 @@ class Comms:
     def post_discord(self, content):
         _in_background(self.discord.send, content)
         return self.discord.enabled
+
+    def cooks_enabled(self):
+        return self.cooks.enabled
+
+    def post_cooks(self, content):
+        _in_background(self.cooks.send, content)
+        return self.cooks.enabled
 
 
 # Singleton shared across the app.

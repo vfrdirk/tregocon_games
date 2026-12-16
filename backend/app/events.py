@@ -132,7 +132,7 @@ def comms_status(user: User = Depends(get_current_user), db: DBSession = Depends
         raise HTTPException(status_code=403, detail="Admin only")
     return {"email_enabled": comms.email.enabled, "email_provider": comms.email.name,
             "email_from": comms.email.from_email,
-            "discord_enabled": comms.discord.enabled}
+            "discord_enabled": comms.discord.enabled, "cooks_enabled": comms.cooks.enabled}
 
 
 # ---------- admin dashboard summary ----------
@@ -158,7 +158,8 @@ def dashboard(user: User = Depends(get_current_user), db: DBSession = Depends(ge
     meal_opts = db.query(MealOption).filter(MealOption.event_id == ev.id).all()
     meal_counts = []
     for m in meal_opts:
-        cnt = db.query(MealRSVP).filter(MealRSVP.meal_option_id == m.id).count()
+        from .meals import eaters
+        cnt = sum(eaters(r) for r in db.query(MealRSVP).filter(MealRSVP.meal_option_id == m.id).all())
         meal_counts.append({"service": m.service, "rsvps": cnt, "price_cents": m.price})
     return {
         "event": {"year": ev.year, "name": ev.name, "state": registration_state(ev)},

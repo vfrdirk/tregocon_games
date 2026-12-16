@@ -8,3 +8,4 @@ bcrypt==4.2.0
 python-multipart==0.0.12
 boto3==1.35.0
 Pillow==12.2.0
+tzdata==2025.2
