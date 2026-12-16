@@ -32,6 +32,9 @@ export default function Admin() {
   const [meals, setMeals] = useState([]);
   const [mealEdits, setMealEdits] = useState({});
   const [msg, setMsg] = useState('');
+  const [bookings, setBookings] = useState([]);
+  const [moveTo, setMoveTo] = useState({});
+  const [releasing, setReleasing] = useState(null);
   const [err, setErr] = useState('');
 
   const loadDash = async () => {
@@ -42,6 +45,27 @@ export default function Admin() {
     } catch (e) { setErr(e.message); }
   };
   const loadUsers = async () => { try { setUsers((await api('/api/admin/users')).users); } catch (e) { setErr(e.message); } };
+  const loadBookings = async () => {
+    try {
+      const [b, d] = await Promise.all([api('/api/admin/reservations'), api('/api/lodging/availability')]);
+      setBookings(b.reservations || []);
+      const flat = [];
+      for (const lg of (d.lodges || [])) for (const r of lg.rooms) flat.push({ ...r, lodge: lg.name });
+      setRooms(flat);
+    } catch (e) { setErr(e.message); }
+  };
+  const moveBooking = async (b) => {
+    const room_id = Number(moveTo[b.id]);
+    if (!room_id) return;
+    setErr(''); setMsg('');
+    try { await api(`/api/admin/reservations/${b.id}`, { method: 'PATCH', body: { room_id } }); setMsg(`Moved ${b.user}. They've been emailed.`); setMoveTo({ ...moveTo, [b.id]: '' }); await loadBookings(); }
+    catch (e) { setErr(e.message); }
+  };
+  const releaseBooking = async (b) => {
+    setErr(''); setMsg('');
+    try { await api(`/api/admin/reservations/${b.id}`, { method: 'DELETE' }); setMsg(`Released ${b.user}'s room. They've been emailed.`); setReleasing(null); await loadBookings(); }
+    catch (e) { setErr(e.message); }
+  };
   const loadComms = async () => { try { setComms(await api('/api/admin/event/comms-status')); } catch (e) { setErr(e.message); } };
   const loadRooms = async () => {
     try {
@@ -88,6 +112,7 @@ export default function Admin() {
     if (tab === 'dashboard') loadDash();
     if (tab === 'users') loadUsers();
     if (tab === 'comms') loadComms();
+    if (tab === 'bookings') loadBookings();
     if (tab === 'rooms') loadRooms();
     if (tab === 'config') loadCfg();
     if (tab === 'config') loadMeals();
@@ -129,7 +154,7 @@ export default function Admin() {
     <div>
       <h2>Admin</h2>
       <nav className="subnav">
-        {['dashboard', 'users', 'rooms', 'config', 'comms'].map((t) => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}
+        {['dashboard', 'bookings', 'users', 'rooms', 'config', 'comms'].map((t) => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}
       </nav>
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="err">{err}</p>}
@@ -227,10 +252,50 @@ export default function Admin() {
         </div>
       )}
 
+      {tab === 'bookings' && (
+        <div className="card">
+          <h3>Bookings ({bookings.length})</h3>
+          <p className="muted">Move someone to another room or release their booking. They get an email either way.</p>
+          {bookings.length === 0 && <p className="muted">No bookings yet.</p>}
+          {bookings.map((b) => (
+            <div key={b.id} className="booking">
+              <div><strong>{b.user}</strong> · {b.room} · {b.nights.join(', ')} · ${(b.cost_cents / 100).toFixed(2)} · {b.payment}</div>
+              {(b.companions.length > 0 || b.bunk_companions.length > 0) && (
+                <div className="muted">
+                  {b.companions.length > 0 && `With: ${b.companions.join(', ')}`}
+                  {b.bunk_companions.length > 0 && ` · In ${b.bunk_room}: ${b.bunk_companions.join(', ')}`}
+                </div>
+              )}
+              {releasing === b.id ? (
+                <div className="confirm">
+                  <span>Release {b.user}'s room? Their meal sign-ups are cleared too.</span>
+                  <div className="btnrow">
+                    <button className="danger" onClick={() => releaseBooking(b)}>Yes, release</button>
+                    <button onClick={() => setReleasing(null)}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="btnrow">
+                  <select value={moveTo[b.id] || ''} onChange={(e) => setMoveTo({ ...moveTo, [b.id]: e.target.value })}>
+                    <option value="">Move to…</option>
+                    {rooms.filter((r) => r.id !== b.room_id && r.spaces_left > 0).map((r) => (
+                      <option key={r.id} value={r.id}>{r.label} ({r.lodge}){r.kind === 'bunk' ? `, ${r.spaces_left} spots` : ''}</option>
+                    ))}
+                  </select>
+                  <button disabled={!moveTo[b.id]} onClick={() => moveBooking(b)}>Move</button>
+                  <button className="secondary" onClick={() => setReleasing(b.id)}>Release</button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {tab === 'comms' && comms && (
         <div className="card">
           <h3>Comms channels</h3>
-          <p>Email (SES): <strong>{comms.email_enabled ? 'LIVE' : 'disabled (no AWS creds)'}</strong></p>
+          <p>Email ({comms.email_provider}): <strong>{comms.email_enabled ? `LIVE, from ${comms.email_from}` : 'disabled (no RESEND_API_KEY)'}</strong></p>
+          <p>Discord: <strong>{comms.discord_enabled ? 'LIVE' : 'disabled (no DISCORD_WEBHOOK_URL)'}</strong></p>
           <p>SMS (Twilio): <strong>{comms.sms_enabled ? 'LIVE' : 'disabled (no Twilio creds)'}</strong></p>
         </div>
       )}

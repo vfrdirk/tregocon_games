@@ -28,6 +28,8 @@ from .models import (
     CommitmentStatus, PaymentStatus, BedConfig, RoomKind, MealRSVP,
 )
 from .auth import get_current_user
+from .comms import comms, tpl_booking, tpl_released
+from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(prefix="/api/lodging", tags=["lodging"])
 
@@ -114,24 +116,30 @@ def room_occupants(db: DBSession, room: Room, rate: int):
     return out
 
 
-def room_people(db: DBSession, room: Room):
+def _others(q, exclude_res_id):
+    return q.filter(Reservation.id != exclude_res_id) if exclude_res_id else q
+
+
+def room_people(db: DBSession, room: Room, exclude_res_id: int = None):
     n = sum(1 + len(get_companions(x))
-            for x in db.query(Reservation).filter(Reservation.room_id == room.id).all())
+            for x in _others(db.query(Reservation).filter(Reservation.room_id == room.id), exclude_res_id).all())
     if is_bunk(room):
         n += sum(len(get_bunk_companions(x))
-                 for x in db.query(Reservation).filter(Reservation.bunk_room_id == room.id).all())
+                 for x in _others(db.query(Reservation).filter(Reservation.bunk_room_id == room.id), exclude_res_id).all())
     return n
 
 
-def room_is_booked(db: DBSession, room: Room):
-    return db.query(Reservation).filter(Reservation.room_id == room.id).first() is not None
+def room_is_booked(db: DBSession, room: Room, exclude_res_id: int = None):
+    q = db.query(Reservation).filter(Reservation.room_id == room.id)
+    return _others(q, exclude_res_id).first() is not None
 
 
-def room_spaces_left(db: DBSession, room: Room):
-    """Private: full capacity while unbooked, 0 once anyone has it. Bunk: free spots."""
+def room_spaces_left(db: DBSession, room: Room, exclude_res_id: int = None):
+    """Private: full capacity while unbooked, 0 once anyone has it. Bunk: free spots.
+    exclude_res_id leaves one reservation out (the one being edited)."""
     if not is_bunk(room):
-        return 0 if room_is_booked(db, room) else room.capacity
-    return max(room.capacity - room_people(db, room), 0)
+        return 0 if room_is_booked(db, room, exclude_res_id) else room.capacity
+    return max(room.capacity - room_people(db, room, exclude_res_id), 0)
 
 
 def private_rooms(db: DBSession, ev: Event):
@@ -242,19 +250,71 @@ def my_reservation(user: User = Depends(get_current_user), db: DBSession = Depen
     }}
 
 
+def lock_rooms(db: DBSession, ev: Event, *room_ids):
+    """Lock the room rows (in id order, so two bookings can't deadlock) for the
+    rest of this transaction: a second booking of the same room waits here
+    until the first commits, then sees it as taken."""
+    ids = sorted({i for i in room_ids if i})
+    rooms = {r.id: r for r in db.query(Room).filter(Room.id.in_(ids), Room.event_id == ev.id)
+             .order_by(Room.id).with_for_update().all()} if ids else {}
+    return rooms
+
+
+def check_placement(db: DBSession, ev: Event, room: Room, companions: list, bunk_kids: list,
+                    bunk_room: Room, exclude_res_id: int = None, as_admin: bool = False):
+    """Raise if this party can't go in room (+ bunk_room for kids). The rooms
+    must already be locked with lock_rooms."""
+    in_room = 1 + len(companions)
+    if is_bunk(room):
+        # Adults sleep in bunk rooms only once the private rooms are gone
+        # (an organizer placing someone may override).
+        if not as_admin and private_rooms_left(db, ev) > 0:
+            raise HTTPException(status_code=409,
+                                detail="Bunk rooms open to adults once every private room is taken. "
+                                       "Please pick a private room (kids can still go in a bunk room).")
+        if bunk_kids:
+            raise HTTPException(status_code=422,
+                                detail="You're in a bunk room, so add your kids as companions in the same room")
+        if room_spaces_left(db, room, exclude_res_id) < in_room:
+            raise HTTPException(status_code=409, detail="That bunk room doesn't have enough spots left")
+    else:
+        if room_is_booked(db, room, exclude_res_id):
+            raise HTTPException(status_code=409,
+                                detail="That room is already taken. Each private room goes to one person or couple.")
+        if in_room > room.capacity:
+            raise HTTPException(status_code=409,
+                                detail=f"{room.label} sleeps {room.capacity}; you'd be {in_room}. "
+                                       "Put the kids in a bunk room or pick a room with more beds.")
+    if bunk_kids:
+        if not bunk_room or not is_bunk(bunk_room):
+            raise HTTPException(status_code=422, detail="Pick a bunk room for the kids")
+        if room_spaces_left(db, bunk_room, exclude_res_id) < len(bunk_kids):
+            raise HTTPException(status_code=409, detail=f"{bunk_room.label} doesn't have enough spots left")
+
+
+def _clean_names(names):
+    return [" ".join(c.split())[:60] for c in (names or []) if c and c.strip()][:8]
+
+
+def send_booking_email(db: DBSession, ev: Event, res: Reservation, what: str):
+    room = db.query(Room).filter(Room.id == res.room_id).first()
+    bunk = db.query(Room).filter(Room.id == res.bunk_room_id).first() if res.bunk_room_id else None
+    subj, body = tpl_booking(res.user.display_name, ev.name, what, room_title(room) if room else "?",
+                             mask_to_nights(res.nights_bitmask), get_companions(res),
+                             room_title(bunk) if bunk else None, get_bunk_companions(res),
+                             reservation_cost(res, ev.lodging_rate_per_night))
+    comms.send_email(res.user.email, subj, body)
+
+
 @router.post("/reserve")
 def reserve(payload: ReserveIn, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     ev = active_event(db)
     if not ev:
         raise HTTPException(status_code=404, detail="No active event")
     assert_open(ev)
-    room = db.query(Room).filter(Room.id == payload.room_id, Room.event_id == ev.id).first()
-    if not room:
-        raise HTTPException(status_code=404, detail="Room not found")
-    # one reservation per user per event
     existing = db.query(Reservation).filter(Reservation.event_id == ev.id, Reservation.user_id == user.id).first()
     if existing:
-        raise HTTPException(status_code=409, detail="You already have a room for this event (no switching)")
+        raise HTTPException(status_code=409, detail="You already have a room for this event. Change it instead of booking again.")
     try:
         commitment = CommitmentStatus(payload.commitment_status)
     except ValueError:
@@ -262,40 +322,15 @@ def reserve(payload: ReserveIn, user: User = Depends(get_current_user), db: DBSe
     mask = nights_to_mask(payload.nights)
     if mask == 0:
         raise HTTPException(status_code=422, detail="Select at least one night")
+    companions = _clean_names(payload.companions)
+    bunk_kids = _clean_names(payload.bunk_companions)
 
-    companions = [c.strip() for c in (payload.companions or []) if c.strip()]
-    bunk_kids = [c.strip() for c in (payload.bunk_companions or []) if c.strip()]
-    in_room = 1 + len(companions)
-
-    if is_bunk(room):
-        # Adults sleep in bunk rooms only once the private rooms are gone.
-        if private_rooms_left(db, ev) > 0:
-            raise HTTPException(status_code=409,
-                                detail="Bunk rooms open to adults once every private room is taken. "
-                                       "Please pick a private room (kids can still go in a bunk room).")
-        if bunk_kids:
-            raise HTTPException(status_code=422,
-                                detail="You're booking a bunk room, so add your kids as companions in the same room")
-        if room_spaces_left(db, room) < in_room:
-            raise HTTPException(status_code=409, detail="That bunk room doesn't have enough spots left")
-    else:
-        if room_is_booked(db, room):
-            raise HTTPException(status_code=409,
-                                detail="That room is already taken. Each private room goes to one person or couple.")
-        if in_room > room.capacity:
-            raise HTTPException(status_code=409,
-                                detail=f"{room.label} sleeps {room.capacity}; you'd be {in_room}. "
-                                       "Put the kids in a bunk room or pick a room with more beds.")
-
-    bunk_room = None
-    if bunk_kids:
-        if not payload.bunk_room_id:
-            raise HTTPException(status_code=422, detail="Pick a bunk room for the kids")
-        bunk_room = db.query(Room).filter(Room.id == payload.bunk_room_id, Room.event_id == ev.id).first()
-        if not bunk_room or not is_bunk(bunk_room):
-            raise HTTPException(status_code=404, detail="Bunk room not found")
-        if room_spaces_left(db, bunk_room) < len(bunk_kids):
-            raise HTTPException(status_code=409, detail=f"{bunk_room.label} doesn't have enough spots left")
+    rooms = lock_rooms(db, ev, payload.room_id, payload.bunk_room_id if bunk_kids else None)
+    room = rooms.get(payload.room_id)
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+    bunk_room = rooms.get(payload.bunk_room_id) if bunk_kids else None
+    check_placement(db, ev, room, companions, bunk_kids, bunk_room)
 
     res = Reservation(
         event_id=ev.id, room_id=room.id, user_id=user.id, nights_bitmask=mask,
@@ -305,11 +340,63 @@ def reserve(payload: ReserveIn, user: User = Depends(get_current_user), db: DBSe
         bunk_companions=json.dumps(bunk_kids),
     )
     db.add(res)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # a second tab booked for the same user at the same moment
+        db.rollback()
+        raise HTTPException(status_code=409, detail="You already have a room for this event.")
+    send_booking_email(db, ev, res, "confirmed")
     return {"status": "ok", "nights": mask_to_nights(mask),
             "companions": companions, "bunk_companions": bunk_kids,
             "bunk_room_label": bunk_room.label if bunk_room else None,
             "cost_cents": reservation_cost(res, ev.lodging_rate_per_night)}
+
+
+class ChangeIn(BaseModel):
+    nights: list[str]
+    companions: list[str] = []
+    bunk_companions: list[str] = []
+    bunk_room_id: int | None = None
+
+
+@router.put("/reserve")
+def change_reservation(payload: ChangeIn, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    """Change nights and who's coming without giving up the room."""
+    ev = active_event(db)
+    if not ev:
+        raise HTTPException(status_code=404, detail="No active event")
+    assert_open(ev)
+    res = db.query(Reservation).filter(Reservation.event_id == ev.id, Reservation.user_id == user.id).first()
+    if not res:
+        raise HTTPException(status_code=404, detail="You don't have a room to change")
+    mask = nights_to_mask(payload.nights)
+    if mask == 0:
+        raise HTTPException(status_code=422, detail="Keep at least one night, or release the room instead")
+    companions = _clean_names(payload.companions)
+    bunk_kids = _clean_names(payload.bunk_companions)
+    rooms = lock_rooms(db, ev, res.room_id, payload.bunk_room_id if bunk_kids else None)
+    room = rooms.get(res.room_id)
+    bunk_room = rooms.get(payload.bunk_room_id) if bunk_kids else None
+    # Already in this room, so only capacity matters, not the adults-in-bunks rule.
+    check_placement(db, ev, room, companions, bunk_kids, bunk_room, exclude_res_id=res.id, as_admin=True)
+    res.nights_bitmask = mask
+    res.companions = json.dumps(companions)
+    res.bunk_room_id = bunk_room.id if bunk_room else None
+    res.bunk_companions = json.dumps(bunk_kids)
+    db.commit()
+    send_booking_email(db, ev, res, "changed")
+    return {"status": "ok", "cost_cents": reservation_cost(res, ev.lodging_rate_per_night)}
+
+
+def _release(db: DBSession, ev: Event, res: Reservation, by_admin: bool):
+    room = db.query(Room).filter(Room.id == res.room_id).first()
+    user = res.user
+    db.delete(res)
+    # releasing a room also releases this user's meal selections (they're not attending)
+    db.query(MealRSVP).filter(MealRSVP.user_id == user.id).delete()
+    db.commit()
+    subj, body = tpl_released(user.display_name, ev.name, room_title(room) if room else "your room", by_admin)
+    comms.send_email(user.email, subj, body)
 
 
 @router.delete("/reserve")
@@ -320,10 +407,7 @@ def cancel_reservation(user: User = Depends(get_current_user), db: DBSession = D
     res = db.query(Reservation).filter(Reservation.event_id == ev.id, Reservation.user_id == user.id).first()
     if not res:
         raise HTTPException(status_code=404, detail="No reservation to cancel")
-    db.delete(res)
-    # releasing a room also releases this user's meal selections (they're not attending)
-    db.query(MealRSVP).filter(MealRSVP.user_id == user.id).delete()
-    db.commit()
+    _release(db, ev, res, by_admin=False)
     return {"status": "ok", "message": "Reservation released"}
 
 
@@ -384,3 +468,80 @@ def update_room(room_id: int, payload: RoomUpdate, user: User = Depends(get_curr
         r.notes = payload.notes
     db.commit()
     return {"status": "ok", "room_id": r.id, "label": r.label}
+
+
+# ---------- admin booking tools ----------
+def _admin(user: User):
+    if user.status != UserStatus.admin:
+        raise HTTPException(status_code=403, detail="Admin only")
+
+
+@admin_router.get("/reservations")
+def admin_list_reservations(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    _admin(user)
+    ev = active_event(db)
+    if not ev:
+        return {"reservations": []}
+    out = []
+    for r in db.query(Reservation).filter(Reservation.event_id == ev.id).all():
+        room = db.query(Room).filter(Room.id == r.room_id).first()
+        bunk = db.query(Room).filter(Room.id == r.bunk_room_id).first() if r.bunk_room_id else None
+        out.append({"id": r.id, "user": r.user.display_name, "email": r.user.email,
+                    "room_id": r.room_id, "room": room_title(room) if room else None,
+                    "nights": mask_to_nights(r.nights_bitmask), "companions": get_companions(r),
+                    "bunk_room": room_title(bunk) if bunk else None, "bunk_companions": get_bunk_companions(r),
+                    "commitment": r.commitment_status.value, "payment": r.payment_status.value,
+                    "cost_cents": reservation_cost(r, ev.lodging_rate_per_night)})
+    out.sort(key=lambda x: (x["room"] or "", x["user"]))
+    return {"reservations": out}
+
+
+class AdminChangeIn(BaseModel):
+    room_id: int | None = None
+    nights: list[str] | None = None
+    notify: bool = True
+
+
+@admin_router.patch("/reservations/{res_id}")
+def admin_change_reservation(res_id: int, payload: AdminChangeIn, user: User = Depends(get_current_user),
+                             db: DBSession = Depends(get_db)):
+    """Move someone to another room and/or change their nights."""
+    _admin(user)
+    ev = active_event(db)
+    res = db.query(Reservation).filter(Reservation.id == res_id, Reservation.event_id == ev.id).first() if ev else None
+    if not res:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if payload.nights is not None:
+        mask = nights_to_mask(payload.nights)
+        if mask == 0:
+            raise HTTPException(status_code=422, detail="Keep at least one night, or release the booking")
+        res.nights_bitmask = mask
+    if payload.room_id and payload.room_id != res.room_id:
+        rooms = lock_rooms(db, ev, payload.room_id, res.bunk_room_id)
+        new_room = rooms.get(payload.room_id)
+        if not new_room:
+            raise HTTPException(status_code=404, detail="Room not found")
+        check_placement(db, ev, new_room, get_companions(res), get_bunk_companions(res),
+                        rooms.get(res.bunk_room_id), exclude_res_id=res.id, as_admin=True)
+        res.room_id = new_room.id
+    db.commit()
+    if payload.notify:
+        send_booking_email(db, ev, res, "changed by an organizer")
+    return {"status": "ok"}
+
+
+@admin_router.delete("/reservations/{res_id}")
+def admin_release_reservation(res_id: int, notify: bool = True, user: User = Depends(get_current_user),
+                              db: DBSession = Depends(get_db)):
+    _admin(user)
+    ev = active_event(db)
+    res = db.query(Reservation).filter(Reservation.id == res_id, Reservation.event_id == ev.id).first() if ev else None
+    if not res:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if not notify:
+        db.delete(res)
+        db.query(MealRSVP).filter(MealRSVP.user_id == res.user_id).delete()
+        db.commit()
+    else:
+        _release(db, ev, res, by_admin=True)
+    return {"status": "ok"}

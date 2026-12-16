@@ -5,6 +5,7 @@
 # rebuilds, runs the idempotent data migrations and is health-checked.
 #
 # Repo secrets (Settings > Actions > Secrets):
+#   RESEND_API_KEY / DISCORD_WEBHOOK_URL  app secrets, merged into the box's .env
 #   GH_PUSH_TOKEN    GitHub fine-grained token, Contents: read & write on GH_REPO
 #   SSH_PRIVATE_KEY  key that can log in to the Lightsail box
 #   SSH_KNOWN_HOSTS  output of: ssh-keyscan <host>
@@ -70,6 +71,9 @@ jobs:
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           SHA: ${{ github.sha }}
+          # App secrets copied into the box's .env on every deploy
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
           for v in SSH_PRIVATE_KEY SSH_KNOWN_HOSTS DEPLOY_USER DEPLOY_HOST; do
             [ -n "${!v}" ] || { echo "secret $v is not set: nothing deployed."; exit 0; }
@@ -77,8 +81,12 @@ jobs:
           D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
           printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$D/key"; chmod 600 "$D/key"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$D/known_hosts"
-          ssh -i "$D/key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$D/known_hosts" -o BatchMode=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" "APP_DIR=$APP_DIR SHA=$SHA bash -s" <<'REMOTE' | tee "$D/out"
+          SSH="ssh -i $D/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$D/known_hosts -o BatchMode=yes $DEPLOY_USER@$DEPLOY_HOST"
+          # Ship app secrets over ssh stdin (never on a command line), mode 600.
+          for v in RESEND_API_KEY DISCORD_WEBHOOK_URL; do
+            if [ -n "${!v}" ]; then printf '%s=%s\n' "$v" "${!v}"; fi
+          done | $SSH "umask 077; cat > $APP_DIR/.env.secrets"
+          $SSH "APP_DIR=$APP_DIR SHA=$SHA bash -s" <<'REMOTE' | tee "$D/out"
           set -euo pipefail
           cd "$APP_DIR"
           git fetch --quiet origin main
@@ -86,6 +94,16 @@ jobs:
           git reset --quiet --hard origin/main   # .env and volumes are untracked, so they're kept
           echo "box is at $(git rev-parse --short HEAD), expected ${SHA:0:7}"
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "GitHub main isn't the commit being deployed"; exit 1; }
+          # Merge shipped secrets into .env (replace or add each key), then remove the file.
+          if [ -s .env.secrets ]; then
+            while IFS= read -r line; do
+              k=${line%%=*}
+              ( umask 077; { grep -v "^$k=" .env || true; printf '%s\n' "$line"; } > .env.new )
+              cat .env.new > .env; rm -f .env.new
+              echo "updated $k in .env"
+            done < .env.secrets
+          fi
+          rm -f .env.secrets
           C="docker compose -f docker-compose.prod.yml --env-file .env"
           # Every docker command gets </dev/null: this script arrives on ssh's
           # stdin, and docker compose would otherwise swallow the rest of it.

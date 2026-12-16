@@ -10,6 +10,7 @@ import Photos from './views/Photos.jsx';
 import Admin from './views/Admin.jsx';
 import Privacy from './views/Privacy.jsx';
 import Account from './views/Account.jsx';
+import ResetPassword from './views/ResetPassword.jsx';
 
 function fmtDate(iso) {
   if (!iso) return null;
@@ -41,6 +42,8 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState('lodging');
   const [accountOpen, setAccountOpen] = useState(false);
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get('reset'));
+  const clearReset = () => { window.history.replaceState(null, '', window.location.pathname); setResetToken(null); };
 
   const refreshMe = useCallback(async () => {
     try {
@@ -63,6 +66,14 @@ export default function App() {
   const logout = async () => { await api('/api/auth/logout', { method: 'POST' }); setUser(null); setView('lodging'); };
 
   if (loading) return <div className="center">Loading…</div>;
+
+  if (resetToken) {
+    return (
+      <div className="authwrap">
+        <ResetPassword token={resetToken} onDone={() => { clearReset(); setUser(null); }} />
+      </div>
+    );
+  }
 
   if (!user) {
     return (

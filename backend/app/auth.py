@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from .db import get_db
 from .models import User, UserStatus, Session, Photo, Reservation, MealRSVP, GameSignup
-from .comms import comms, tpl_welcome_pending, tpl_approved
+from .comms import comms, tpl_welcome_pending, tpl_approved, tpl_reset
 from .security import client_ip, AUTH_PER_IP, LOGIN_FAILS_PER_EMAIL
 
 logger = logging.getLogger("tregocon.auth")
@@ -305,8 +305,8 @@ def reset_request(payload: ResetRequestIn, request: Request, db: DBSession = Dep
         user.reset_token = tok
         user.reset_token_expires = datetime.utcnow() + timedelta(hours=1)
         db.commit()
-        comms.send_email(user.email, "TregoCon password reset",
-                         f"Reset link token: {tok}  (valid 1 hour)")
+        subj, body = tpl_reset(user.display_name, tok)
+        comms.send_email(user.email, subj, body)
     # Always return ok to avoid account enumeration.
     return {"status": "ok", "message": "If that email exists, a reset link was sent."}
 
@@ -314,7 +314,9 @@ def reset_request(payload: ResetRequestIn, request: Request, db: DBSession = Dep
 @router.post("/reset/confirm")
 def reset_confirm(payload: ResetConfirmIn, request: Request, db: DBSession = Depends(get_db)):
     AUTH_PER_IP.check(client_ip(request))
-    user = db.query(User).filter(User.reset_token == payload.token).first()
+    if not (payload.token or "").strip():
+        raise HTTPException(status_code=400, detail="Invalid or expired token")
+    user = db.query(User).filter(User.reset_token == payload.token.strip()).first()
     if not user or (user.reset_token_expires and user.reset_token_expires < datetime.utcnow()):
         raise HTTPException(status_code=400, detail="Invalid or expired token")
     if len(payload.new_password) < MIN_PASSWORD:

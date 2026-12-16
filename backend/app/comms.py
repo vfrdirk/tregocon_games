@@ -1,25 +1,50 @@
-"""Notifications (M9): email (AWS SES) + SMS (Twilio).
+"""Notifications: email (Resend, or AWS SES as a fallback), SMS (Twilio) and
+Discord (channel webhook).
 
-Provider abstraction so the rest of the app just calls comms.send_email /
-comms.send_sms. If credentials/env are absent (sandbox), the provider is
-DISABLED and calls are logged instead of erroring — so the app runs here
-without AWS/Twilio accounts, and is ready for Phase 1 by setting env vars.
+The rest of the app calls comms.send_email / comms.send_sms / comms.post_discord.
+A channel with no credentials is DISABLED and its messages are only logged, so
+the app runs anywhere without accounts. Sending happens on a background thread
+and never raises into a request: a mail outage can't break a booking.
 
-Credentials are ALWAYS read from environment — never hardcoded, never in code.
+Credentials are ALWAYS read from environment, never hardcoded.
 """
+import json
 import logging
 import os
+import threading
+import time
+import urllib.request
 
 logger = logging.getLogger("tregocon.comms")
 
+DEFAULT_FROM = "TregoCon <noreply@notify.tregocon.games>"
+
+
+def _post_json(url, payload, headers=None, timeout=10):
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST",
+                                 headers={"Content-Type": "application/json",
+                                          "User-Agent": "tregocon/1.0", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.status
+
 
 class EmailProvider:
+    _pace = threading.Lock()  # Resend allows ~10 requests/s; stay well under
+
     def __init__(self):
-        self.name = "ses"
-        self.enabled = bool(os.environ.get("AWS_ACCESS_KEY_ID") and os.environ.get("AWS_SECRET_ACCESS_KEY"))
+        self.resend_key = os.environ.get("RESEND_API_KEY", "").strip()
+        self.ses = bool(os.environ.get("AWS_ACCESS_KEY_ID") and os.environ.get("AWS_SECRET_ACCESS_KEY"))
+        self.name = "resend" if self.resend_key else ("ses" if self.ses else "disabled")
+        self.enabled = self.name != "disabled"
+        self.from_email = (os.environ.get("EMAIL_FROM") or os.environ.get("SES_FROM_EMAIL") or DEFAULT_FROM).strip()
         self._client = None
 
-    def _get_client(self):
+    def _send_resend(self, to, subject, body):
+        _post_json("https://api.resend.com/emails",
+                   {"from": self.from_email, "to": [to], "subject": subject, "text": body},
+                   headers={"Authorization": f"Bearer {self.resend_key}"})
+
+    def _send_ses(self, to, subject, body):
         if self._client is None:
             import boto3
             self._client = boto3.client(
@@ -28,24 +53,42 @@ class EmailProvider:
                 aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID"),
                 aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY"),
             )
-        return self._client
+        self._client.send_email(
+            Source=self.from_email,
+            Destination={"ToAddresses": [to]},
+            Message={"Subject": {"Data": subject, "Charset": "UTF-8"},
+                     "Body": {"Text": {"Data": body, "Charset": "UTF-8"}}},
+        )
 
     def send(self, to: str, subject: str, body: str) -> bool:
+        if not to:
+            return False
         if not self.enabled:
-            logger.info("[email:disabled] to=%s subj=%s body=%s", to, subject, body[:80])
+            logger.info("[email:disabled] to=%s subj=%s", to, subject)
             return False
-        from_email = os.environ.get("SES_FROM_EMAIL")
-        if not from_email:
-            logger.error("[email] SES_FROM_EMAIL not set; cannot send")
+        if self.name == "resend":
+            with self._pace:
+                self._send_resend(to, subject, body)
+                time.sleep(0.25)
+        else:
+            self._send_ses(to, subject, body)
+        logger.info("[email:%s] sent to=%s subj=%s", self.name, to, subject)
+        return True
+
+
+class DiscordProvider:
+    def __init__(self):
+        self.url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+        self.enabled = self.url.startswith("https://discord.com/api/webhooks/") or \
+            self.url.startswith("https://discordapp.com/api/webhooks/")
+
+    def send(self, content: str) -> bool:
+        if not self.enabled:
+            logger.info("[discord:disabled] %s", content[:80])
             return False
-        self._get_client().send_email(
-            Source=from_email,
-            Destination={"ToAddresses": [to]},
-            Message={
-                "Subject": {"Data": subject, "Charset": "UTF-8"},
-                "Body": {"Text": {"Data": body, "Charset": "UTF-8"}},
-            },
-        )
+        # No pings: an announcement must never @everyone or mention roles/users.
+        _post_json(self.url, {"content": content[:1900], "username": "TregoCon",
+                              "allowed_mentions": {"parse": []}})
         return True
 
 
@@ -91,16 +134,32 @@ def _normalize_phone(num: str) -> str:
     return "+" + s
 
 
+def _in_background(fn, *args):
+    def run():
+        try:
+            fn(*args)
+        except Exception as e:  # never let a provider error reach the caller
+            logger.error("[comms] %s failed: %s", getattr(fn, "__qualname__", fn), e)
+    threading.Thread(target=run, daemon=True).start()
+
+
 class Comms:
     def __init__(self):
         self.email = EmailProvider()
         self.sms = SmsProvider()
+        self.discord = DiscordProvider()
 
     def send_email(self, to, subject, body):
-        return self.email.send(to, subject, body)
+        _in_background(self.email.send, to, subject, body)
+        return self.email.enabled
 
     def send_sms(self, to, body):
-        return self.sms.send(to, body)
+        _in_background(self.sms.send, to, body)
+        return self.sms.enabled
+
+    def post_discord(self, content):
+        _in_background(self.discord.send, content)
+        return self.discord.enabled
 
 
 # Singleton shared across the app.
@@ -136,6 +195,54 @@ def tpl_event_open(event_name: str, url: str) -> tuple:
         f"Hi,\n\n"
         f"{event_name} registration is now open. Reserve your room, choose your meals, "
         f"and start the game board:\n{url}\n\n"
+        "— The TregoCon Crew"
+    )
+    return subj, body
+
+
+def public_url():
+    return (os.environ.get("PUBLIC_URL") or "https://play.tregocon.games").split(",")[0].strip().rstrip("/")
+
+
+def _nights(nights):
+    names = {"thu": "Thursday", "fri": "Friday", "sat": "Saturday"}
+    return ", ".join(names.get(n, n) for n in nights) or "no nights"
+
+
+def tpl_reset(display_name: str, token: str) -> tuple:
+    subj = "TregoCon — reset your password"
+    body = (
+        f"Hi {display_name},\n\n"
+        "Someone (hopefully you) asked to reset your TregoCon password. "
+        "This link works for 1 hour:\n\n"
+        f"{public_url()}/?reset={token}\n\n"
+        "If you didn't ask, ignore this email and your password stays the same.\n"
+        "— The TregoCon Crew"
+    )
+    return subj, body
+
+
+def tpl_booking(display_name: str, event_name: str, what: str, room: str, nights: list,
+                people: list, bunk_room: str, bunk_people: list, total_cents: int) -> tuple:
+    subj = f"{event_name} — booking {what}"
+    lines = [f"Hi {display_name},", "", f"Your {event_name} booking was {what}.", "",
+             f"Room: {room}", f"Nights: {_nights(nights)}"]
+    if people:
+        lines.append("With you: " + ", ".join(people))
+    if bunk_people:
+        lines.append(f"In {bunk_room}: " + ", ".join(bunk_people))
+    lines += [f"Lodging total: ${total_cents / 100:.2f}", "",
+              f"See or change it any time at {public_url()}", "— The TregoCon Crew"]
+    return subj, "\n".join(lines)
+
+
+def tpl_released(display_name: str, event_name: str, room: str, by_admin: bool) -> tuple:
+    subj = f"{event_name} — room released"
+    who = "An organizer released" if by_admin else "You released"
+    body = (
+        f"Hi {display_name},\n\n"
+        f"{who} your booking for {room}. Your meal sign-ups were cleared too.\n\n"
+        f"If that's a mistake, book again at {public_url()} while rooms are open.\n"
         "— The TregoCon Crew"
     )
     return subj, body

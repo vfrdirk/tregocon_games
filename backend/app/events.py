@@ -19,7 +19,7 @@ from .models import (
 )
 from .auth import get_current_user
 from .lodging import active_event
-from .comms import comms, tpl_event_open
+from .comms import comms, tpl_event_open, public_url
 
 router = APIRouter(prefix="/api/event", tags=["event"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin-event"])
@@ -116,8 +116,9 @@ def notify_open(user: User = Depends(get_current_user), db: DBSession = Depends(
         raise HTTPException(status_code=404, detail="No active event")
     if registration_state(ev) != "open":
         raise HTTPException(status_code=400, detail="Event is not open; cannot notify")
-    url = os.environ.get("PUBLIC_URL", "http://localhost:8080")
+    url = public_url()
     subj, body = tpl_event_open(ev.name, url)
+    comms.post_discord(f"**{ev.name} registration is open!** Book your room at {url}")
     sent = 0
     for u in db.query(User).filter(User.status.in_([UserStatus.approved, UserStatus.admin])).all():
         if comms.send_email(u.email, subj, body):
@@ -129,7 +130,9 @@ def notify_open(user: User = Depends(get_current_user), db: DBSession = Depends(
 def comms_status(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     if user.status != UserStatus.admin:
         raise HTTPException(status_code=403, detail="Admin only")
-    return {"email_enabled": comms.email.enabled, "sms_enabled": comms.sms.enabled}
+    return {"email_enabled": comms.email.enabled, "email_provider": comms.email.name,
+            "email_from": comms.email.from_email, "sms_enabled": comms.sms.enabled,
+            "discord_enabled": comms.discord.enabled}
 
 
 # ---------- admin dashboard summary ----------
