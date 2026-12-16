@@ -10,6 +10,7 @@ export default function Games({ user }) {
   const [when, setWhen] = useState('');
   const [maxPlayers, setMaxPlayers] = useState('');
   const [showCancelled, setShowCancelled] = useState(false);
+  const [posting, setPosting] = useState(false);
   const [err, setErr] = useState('');
   const esRef = useRef(null);
 
@@ -26,7 +27,7 @@ export default function Games({ user }) {
     if (!title.trim()) return setErr('Title required');
     const body = { title, when: when.trim() || null };
     if (maxPlayers.trim()) body.max_players = parseInt(maxPlayers, 10);
-    try { await api('/api/games', { method: 'POST', body }); setTitle(''); setWhen(''); setMaxPlayers(''); }
+    try { await api('/api/games', { method: 'POST', body }); setTitle(''); setWhen(''); setMaxPlayers(''); setPosting(false); }
     catch (e) { setErr(e.message); }
   };
   const signup = async (id, interest) => {
@@ -75,7 +76,7 @@ export default function Games({ user }) {
       <div key={g.id} className={'gcard status-' + g.status + (isPlaying ? ' nowplaying' : '') + (full ? ' full' : '')}>
         <div className="ghead">
           <strong>{g.title}</strong>
-          {isPlaying && <span className="live">● NOW PLAYING</span>}
+          {isPlaying && <span className="live">Playing now</span>}
           {whenLabel(g) && <span className="tb">{whenLabel(g)}</span>}
           {g.posted_at && <span className="posted">· {fmtTime(g.posted_at)}</span>}
           {g.location && <span className="loc">@ {g.location}</span>}
@@ -108,7 +109,7 @@ export default function Games({ user }) {
             <>
               {!isPlaying && <button className="start" onClick={() => setStatus(g.id, 'playing')}>Start</button>}
               <button onClick={() => setStatus(g.id, 'played')}>Played</button>
-              <button onClick={() => setStatus(g.id, 'cancelled')}>Cancel</button>
+              <button className="secondary" onClick={() => setStatus(g.id, 'cancelled')}>Cancel game</button>
             </>
           )}
         </div>
@@ -118,24 +119,32 @@ export default function Games({ user }) {
 
   return (
     <div>
-      <h2>Game Board</h2>
-      <p className="muted">Post a game; others click in. You're auto-joined when you post. Live board updates automatically.</p>
-      <form className="card" onSubmit={post}>
-        <input placeholder="Game title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <input placeholder='When? e.g. "ASAP", "after dinner", "8pm" (optional)' value={when} onChange={(e) => setWhen(e.target.value)} />
-        <input type="number" min="1" placeholder="Max players (optional)" value={maxPlayers} onChange={(e) => setMaxPlayers(e.target.value)} style={{ width: '11rem' }} />
-        <button type="submit">Post game</button>
-      </form>
+      <div className="row between">
+        <h2>Game board</h2>
+        {!posting && <button onClick={() => setPosting(true)}>Post a game</button>}
+      </div>
+      {posting && (
+        <form className="card" onSubmit={post}>
+          <label>Game<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Wingspan" /></label>
+          <label>When <span className="muted small">(optional)</span><input value={when} onChange={(e) => setWhen(e.target.value)} placeholder="after dinner, 8pm, ASAP" /></label>
+          <label>Max players <span className="muted small">(optional)</span><input type="number" min="1" inputMode="numeric" value={maxPlayers} onChange={(e) => setMaxPlayers(e.target.value)} style={{ maxWidth: '9rem' }} /></label>
+          <p className="muted small">You're added as a player when you post. The board updates for everyone right away.</p>
+          <div className="btnrow">
+            <button type="submit">Post game</button>
+            <button type="button" className="secondary" onClick={() => setPosting(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
       {err && <p className="err">{err}</p>}
 
       {playing.length > 0 && (
-        <div className="section now"><h3>● Now Playing</h3><div className="games">{playing.map((g) => <Card key={g.id} g={g} />)}</div></div>
+        <div className="section now"><h3>Playing now</h3><div className="games">{playing.map((g) => <Card key={g.id} g={g} />)}</div></div>
       )}
-      <div className="section"><h3>On Deck</h3><div className="games">
+      <div className="section"><h3>On deck</h3><div className="games">
         {open.map((g) => <Card key={g.id} g={g} />)}
-        {open.length === 0 && <p className="muted">Nothing queued.</p>}
+        {open.length === 0 && <p className="muted">No games posted yet. Post one and others can join.</p>}
       </div></div>
-      {played.length > 0 && (<div className="section done"><h3>✓ Completed</h3><div className="games played">{played.map((g) => <Card key={g.id} g={g} />)}</div></div>)}
+      {played.length > 0 && (<div className="section done"><h3>Played</h3><div className="games played">{played.map((g) => <Card key={g.id} g={g} />)}</div></div>)}
       {cancelled.length > 0 && (
         <div className="section cancelled-section">
           <button className="collapse-toggle" onClick={() => setShowCancelled((v) => !v)}>

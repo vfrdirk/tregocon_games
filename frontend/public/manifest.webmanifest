@@ -4,8 +4,8 @@
   "description": "Tabletop gaming weekend — lodging, meals & games",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#1f2a44",
-  "theme_color": "#1f2a44",
+  "background_color": "#12221b",
+  "theme_color": "#12221b",
   "icons": [
     {
       "src": "/icon-192.png",

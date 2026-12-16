@@ -30,7 +30,7 @@ export default function Login({ onLogin }) {
         ) : (
           <>
             <p className="muted">Enter your account's email and we'll send you a link to set a new password.</p>
-            <input type="email" autoComplete="email" placeholder="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
             <button type="submit">Send reset link</button>
           </>
         )}
@@ -43,8 +43,8 @@ export default function Login({ onLogin }) {
   return (
     <form className="card" onSubmit={submit}>
       <h2>Log in</h2>
-      <input type="email" autoComplete="email" placeholder="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-      <input type="password" autoComplete="current-password" placeholder="password" value={pw} onChange={(e) => setPw(e.target.value)} />
+      <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+      <label>Password<input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
       <button type="submit">Log in</button>
       {err && <p className="err">{err}</p>}
       <p className="muted"><a href="#" onClick={(e) => { e.preventDefault(); setErr(''); setForgot(true); }}>Forgot password?</a></p>

@@ -357,6 +357,7 @@ def reserve(payload: ReserveIn, user: User = Depends(get_current_user), db: DBSe
 
 class ChangeIn(BaseModel):
     nights: list[str]
+    commitment_status: str | None = None  # committed | maybe
     companions: list[str] = []
     bunk_companions: list[str] = []
     bunk_room_id: int | None = None
@@ -382,6 +383,11 @@ def change_reservation(payload: ChangeIn, user: User = Depends(get_current_user)
     bunk_room = rooms.get(payload.bunk_room_id) if bunk_kids else None
     # Already in this room, so only capacity matters, not the adults-in-bunks rule.
     check_placement(db, ev, room, companions, bunk_kids, bunk_room, exclude_res_id=res.id, as_admin=True)
+    if payload.commitment_status is not None:
+        try:
+            res.commitment_status = CommitmentStatus(payload.commitment_status)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid commitment status")
     res.nights_bitmask = mask
     res.companions = json.dumps(companions)
     res.bunk_room_id = bunk_room.id if bunk_room else None

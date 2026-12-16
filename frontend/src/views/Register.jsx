@@ -16,12 +16,12 @@ export default function Register() {
   return (
     <form className="card" onSubmit={submit}>
       <h2>Request account</h2>
-      <input placeholder="display name" value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} />
-      <input type="email" autoComplete="email" placeholder="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-      <input type="tel" autoComplete="tel" placeholder="phone (optional, organizers only)" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-      <input type="password" autoComplete="new-password" placeholder="password (8+ chars)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+      <label>Your name, as the group knows you<input autoComplete="nickname" value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} /></label>
+      <label>Email<input type="email" autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+      <label>Phone <span className="muted small">(optional, organizers only)</span><input type="tel" autoComplete="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
+      <label>Password <span className="muted small">(8 or more characters)</span><input type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
       <p className="consent">We'll email you about your account and bookings only. Your phone number is only for organizers to reach you at the event. We never text it or share it. See the Privacy Policy below.</p>
-      <button type="submit">Register</button>
+      <button type="submit">Request account</button>
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="err">{err}</p>}
     </form>
