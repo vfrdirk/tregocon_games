@@ -5,6 +5,7 @@ export default function Admin() {
   const [tab, setTab] = useState('dashboard');
   const [dash, setDash] = useState(null);
   const [users, setUsers] = useState([]);
+  const [uq, setUq] = useState('');
   const [comms, setComms] = useState(null);
   const [cfg, setCfg] = useState({ name: '', resort_name: '', event_start: '', event_end: '', opens_at: '', closes_at: '', lodging_rate_per_night_cents: 5000, meal_price_per_service_cents: 0, payment_instructions: '', payment_due: '' });
 
@@ -138,6 +139,11 @@ export default function Admin() {
   }, [tab]);
 
   const setStatus = async (id, status) => { try { await api(`/api/admin/users/${id}`, { method: 'POST', body: { status } }); await loadUsers(); } catch (e) { setErr(e.message); } };
+  const changeAccess = (u, status) => {
+    if (status === u.status) return;
+    if ((status === 'admin' || u.status === 'admin') && !window.confirm(status === 'admin' ? `Make ${u.display_name} an organizer? They'll see everyone's contact details and can change bookings.` : `Remove organizer access from ${u.display_name}?`)) return;
+    setStatus(u.id, status);
+  };
   const delUser = async (id) => {
     if (!window.confirm('Delete this user? Removes their profile, reservations, and uploaded photos. Cannot be undone.')) return;
     try { await api(`/api/auth/users/${id}`, { method: 'DELETE' }); await loadUsers(); } catch (e) { setErr(e.message); }
@@ -186,30 +192,43 @@ export default function Admin() {
         </div>
       )}
 
-      {tab === 'users' && (
-        <div className="card">
-          <h3>Users</h3>
-          <table>
-            <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Status</th><th>Set</th><th>Remove</th></tr></thead>
-            <tbody>
-              {users.map((u) => (
-                <tr key={u.id}>
-                  <td>{u.display_name}</td><td>{u.email}</td><td>{u.phone || ''}</td><td>{u.status}</td>
-                  <td>
-                    <select id={`ustat-${u.id}`} defaultValue={u.status}>
-                      <option value="pending">Pending</option>
-                      <option value="approved">Approved</option>
-                      <option value="admin">Admin</option>
-                    </select>
-                    <button onClick={() => setStatus(u.id, document.getElementById(`ustat-${u.id}`).value)}>Set</button>
-                  </td>
-                  <td><button className="del" style={{ color: 'var(--err)', border: '1px solid var(--err)', background: 'transparent' }} onClick={() => delUser(u.id)}>Delete</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {tab === 'users' && (() => {
+        const term = uq.trim().toLowerCase();
+        const shown = [...users].sort((a, b) => a.display_name.localeCompare(b.display_name)).filter((u) => !term || [u.display_name, u.email, u.phone].some((v) => (v || '').toLowerCase().includes(term)));
+        const waiting = shown.filter((u) => u.status === 'pending');
+        const members = shown.filter((u) => u.status !== 'pending');
+        const pendingAll = users.filter((u) => u.status === 'pending').length;
+        const row = (u) => (
+          <div className="userrow" key={u.id}>
+            <div className="who">
+              <strong>{u.display_name}</strong>{u.status === 'admin' && <span className="badge" style={{ marginLeft: '.4rem' }}>organizer</span>}
+              <div className="contact small">
+                <a href={`mailto:${u.email}`}>{u.email}</a>
+                {u.phone && <a href={`tel:${u.phone}`}>{u.phone}</a>}
+              </div>
+            </div>
+            <div className="useractions">
+              {u.status === 'pending' && <button className="small-btn" onClick={() => setStatus(u.id, 'approved')}>Approve</button>}
+              <select aria-label={`Access for ${u.display_name}`} value={u.status} onChange={(e) => changeAccess(u, e.target.value)}>
+                <option value="pending">Pending</option>
+                <option value="approved">Member</option>
+                <option value="admin">Organizer</option>
+              </select>
+              <button className="small-btn ghost-danger" onClick={() => delUser(u.id)}>Delete</button>
+            </div>
+          </div>
+        );
+        return (
+          <div className="card">
+            <h3>Users</h3>
+            <p className="muted small">{users.length} accounts{pendingAll ? `, ${pendingAll} waiting for approval` : ''}</p>
+            <input className="admin-search" type="search" placeholder="Search name, email or phone" value={uq} onChange={(e) => setUq(e.target.value)} />
+            {waiting.length > 0 && (<><h4>Waiting for approval</h4>{waiting.map(row)}</>)}
+            {members.length > 0 && (<><h4>Members</h4>{members.map(row)}</>)}
+            {shown.length === 0 && <p className="muted">No one matches that search.</p>}
+          </div>
+        );
+      })()}
 
       {tab === 'config' && (
         <div className="card">

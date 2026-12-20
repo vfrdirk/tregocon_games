@@ -166,6 +166,14 @@ button.choose:disabled { background:transparent; color:var(--lichen); border-col
 /* ---------- admin ---------- */
 .booking { border-top:1px solid var(--moss); padding:.7rem 0; }
 .admin-search { margin:.2rem 0 .6rem; }
+.userrow { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.5rem 1rem; border-top:1px solid var(--moss); padding:.7rem 0; }
+.userrow .who { flex:1 1 260px; min-width:0; }
+.userrow .contact { display:flex; flex-wrap:wrap; gap:.1rem 1rem; margin-top:.15rem; overflow-wrap:anywhere; }
+.userrow .contact a { color:var(--lichen); }
+.useractions { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; }
+.useractions select { width:auto; min-height:40px; margin:0; padding:.3rem .5rem; }
+.userrow + h4 { margin-top:1.2rem; }
+button.ghost-danger { background:transparent; color:var(--ember); border-color:var(--ember); }
 .paysel { width:auto; min-height:40px; padding:.3rem .5rem; }
 .eaters { font-size:.95rem; }
 .roomedit { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; margin:.4rem 0; }
