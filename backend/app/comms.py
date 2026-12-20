@@ -93,24 +93,38 @@ class DiscordProvider:
 
 
 class NtfyProvider:
-    """Push to an ntfy topic (NTFY_URL = https://ntfy.sh/<topic>; the topic is the secret).
-    Admin-only alerts: new registrations, bookings, releases. Never members' email or phone."""
+    """Push through TregoCon's own ntfy server (ntfy service in docker-compose.prod.yml).
 
-    def __init__(self, env_var="NTFY_URL"):
-        self.url = os.environ.get(env_var, "").strip()
-        self.enabled = self.url.startswith("https://")
+    NTFY_BASE_URL  http://ntfy:80 inside the compose network
+    NTFY_USER / NTFY_PASSWORD  the tregocon-app account, which may only publish to trego-*
+    Off when the password is unset. Topics:
+      trego-admin  organizers only: registrations, bookings, releases
+      trego-games  anyone may subscribe (no account): game announcements
+    Never send members' email or phone."""
 
-    def send(self, title: str, body: str, priority: str = "default", tags: str = "", click: str = "") -> bool:
+    ADMIN_TOPIC = "trego-admin"
+    GAMES_TOPIC = "trego-games"
+
+    def __init__(self):
+        self.base = os.environ.get("NTFY_BASE_URL", "http://ntfy:80").strip().rstrip("/")
+        self.user = os.environ.get("NTFY_USER", "tregocon-app").strip()
+        self.password = os.environ.get("NTFY_PASSWORD", "").strip()
+        self.enabled = bool(self.base and self.password)
+
+    def send(self, topic: str, title: str, body: str, priority: str = "default", tags: str = "",
+             click: str = "") -> bool:
         if not self.enabled:
-            logger.info("[ntfy:disabled] %s", title[:80])
+            logger.info("[ntfy:disabled] %s: %s", topic, title[:80])
             return False
+        import base64
+        auth = base64.b64encode(f"{self.user}:{self.password}".encode()).decode()
         headers = {"Title": title.encode("ascii", "replace").decode(), "Priority": priority,
-                   "User-Agent": "tregocon/1.0"}
+                   "Authorization": f"Basic {auth}", "User-Agent": "tregocon/1.0"}
         if tags:
             headers["Tags"] = tags
         if click:
             headers["Click"] = click
-        req = urllib.request.Request(self.url, data=body.encode(), method="POST", headers=headers)
+        req = urllib.request.Request(f"{self.base}/{topic}", data=body.encode(), method="POST", headers=headers)
         with urllib.request.urlopen(req, timeout=10) as r:
             return r.status < 300
 
@@ -139,9 +153,17 @@ class Comms:
         _in_background(self.discord.send, content)
         return self.discord.enabled
 
-    def push_admin(self, title, body, priority="default", tags="", click=""):
-        _in_background(self.ntfy.send, title, body, priority, tags, click)
+    def push(self, topic, title, body, priority="default", tags="", click=""):
+        _in_background(self.ntfy.send, topic, title, body, priority, tags, click)
         return self.ntfy.enabled
+
+    def push_admin(self, title, body, priority="default", tags="", click=""):
+        """Organizers' phones (trego-admin)."""
+        return self.push(NtfyProvider.ADMIN_TOPIC, title, body, priority, tags, click)
+
+    def push_games(self, title, body, priority="default", tags="game_die", click=""):
+        """Everyone subscribed to game announcements (trego-games), e.g. a game seeking players."""
+        return self.push(NtfyProvider.GAMES_TOPIC, title, body, priority, tags, click)
 
     def cooks_enabled(self):
         return self.cooks.enabled
