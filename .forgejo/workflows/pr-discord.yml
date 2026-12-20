@@ -1,0 +1,91 @@
+# Post pull request activity to the TregoCon Discord #pull-requests channel.
+#
+# Repo secret: DISCORD_PR_WEBHOOK_URL  (that channel's webhook URL)
+# Links point at the GitHub mirror (GH_REPO), which every reviewer can open.
+#
+# Safety: nothing from the PR (title, body, branch name) is ever put into a
+# shell command. The script reads the event JSON file and sends it with
+# Python, and the job never checks out or runs PR code.
+name: pr-discord
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+
+env:
+  GH_REPO: vfrdirk/tregocon_games
+
+jobs:
+  notify:
+    runs-on: host
+    steps:
+      - name: post to Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_PR_WEBHOOK_URL }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then echo "DISCORD_PR_WEBHOOK_URL not set; skipping"; exit 0; fi
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+
+          ev = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          pr = ev["pull_request"]
+          action = os.environ["ACTION"]
+          gh = "https://github.com/" + os.environ["GH_REPO"]
+          num, title = pr["number"], pr["title"]
+          head, base = pr["head"]["ref"], pr["base"]["ref"]
+          author = (pr.get("user") or {}).get("login", "?")
+
+          def first_para(text, limit=300):
+              text = (text or "").strip().split("\n\n")[0]
+              text = re.sub(r"\s+", " ", text)
+              return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+          def changes():
+              a, d, f = pr.get("additions"), pr.get("deletions"), pr.get("changed_files")
+              if a is None or d is None:
+                  return None
+              files = f"{f} file{'s' if f != 1 else ''}, " if f else ""
+              return f"{files}+{a} −{d}"
+
+          compare = f"{gh}/compare/{base}...{head}"
+          fields, desc = [], None
+
+          if action == "closed" and pr.get("merged"):
+              sha = pr.get("merge_commit_sha")
+              url = f"{gh}/commit/{sha}" if sha else f"{gh}/tree/{base}"
+              heading, color = f"Merged #{num}: {title}", 0x8FCF9F
+              desc = first_para(pr.get("body"))
+              by = (pr.get("merged_by") or ev.get("sender") or {}).get("login")
+              if by: fields.append({"name": "Merged by", "value": by, "inline": True})
+              fields.append({"name": "Author", "value": author, "inline": True})
+          elif action == "closed":
+              url = compare
+              heading, color = f"Closed without merging #{num}: {title}", 0xE38A72
+          elif action == "synchronize":
+              url = compare
+              heading, color = f"Updated #{num}: {title}", 0xA9BAAE
+              desc = "New commits pushed."
+          else:  # opened / reopened
+              url = compare
+              heading, color = f"{'Reopened' if action == 'reopened' else 'Opened'} #{num}: {title}", 0xE3B95A
+              desc = first_para(pr.get("body"))
+              fields.append({"name": "Author", "value": author, "inline": True})
+              reviewers = [r.get("login") for r in (pr.get("requested_reviewers") or []) if r.get("login")]
+              if reviewers: fields.append({"name": "Reviewer", "value": ", ".join(reviewers), "inline": True})
+
+          if action != "synchronize" and changes():
+              fields.append({"name": "Changes", "value": changes(), "inline": True})
+
+          embed = {"title": heading[:256], "url": url, "color": color,
+                   "footer": {"text": f"{head} → {base}"[:2048]}}
+          if desc: embed["description"] = desc
+          if fields: embed["fields"] = fields
+
+          body = json.dumps({"username": "TregoCon PRs", "embeds": [embed],
+                             "allowed_mentions": {"parse": []}}).encode()
+          req = urllib.request.Request(os.environ["WEBHOOK"], data=body, method="POST",
+                                       headers={"Content-Type": "application/json",
+                                                "User-Agent": "tregocon-pr-discord"})
+          with urllib.request.urlopen(req, timeout=15) as r:
+              print("Discord:", r.status)
+          PY
