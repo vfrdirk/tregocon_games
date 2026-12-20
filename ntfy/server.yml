@@ -1,0 +1,15 @@
+# ntfy for TregoCon notifications, served at https://ntfy.tregocon.games through Caddy.
+# Nothing is open by default: the site posts as its own user, organizers sign in
+# to read trego-admin, and trego-games is readable by anyone (see bootstrap.sh).
+base-url: "https://ntfy.tregocon.games"
+listen-http: ":80"
+behind-proxy: true
+cache-file: "/var/lib/ntfy/cache.db"
+cache-duration: "24h"
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+enable-signup: false
+enable-login: true
+# iPhones only get instant pushes through Apple, which ntfy reaches via ntfy.sh. Only a
+# wake-up poll request goes there (no message text); the phone then fetches from here.
+upstream-base-url: "https://ntfy.sh"

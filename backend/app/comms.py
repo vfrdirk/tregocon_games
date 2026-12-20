@@ -1,7 +1,7 @@
-"""Notifications: email (Resend, or AWS SES as a fallback) and Discord
-(channel webhook). There is no SMS.
+"""Notifications: email (Resend, or AWS SES as a fallback), Discord (channel
+webhook) and ntfy push for the organizer's phone. There is no SMS.
 
-The rest of the app calls comms.send_email / comms.post_discord.
+The rest of the app calls comms.send_email / comms.post_discord / comms.push_admin.
 A channel with no credentials is DISABLED and its messages are only logged, so
 the app runs anywhere without accounts. Sending happens on a background thread
 and never raises into a request: a mail outage can't break a booking.
@@ -92,6 +92,43 @@ class DiscordProvider:
         return True
 
 
+class NtfyProvider:
+    """Push through TregoCon's own ntfy server (ntfy service in docker-compose.prod.yml).
+
+    NTFY_BASE_URL  http://ntfy:80 inside the compose network
+    NTFY_USER / NTFY_PASSWORD  the tregocon-app account, which may only publish to trego-*
+    Off when the password is unset. Topics:
+      trego-admin  organizers only: registrations, bookings, releases
+      trego-games  anyone may subscribe (no account): game announcements
+    Never send members' email or phone."""
+
+    ADMIN_TOPIC = "trego-admin"
+    GAMES_TOPIC = "trego-games"
+
+    def __init__(self):
+        self.base = os.environ.get("NTFY_BASE_URL", "http://ntfy:80").strip().rstrip("/")
+        self.user = os.environ.get("NTFY_USER", "tregocon-app").strip()
+        self.password = os.environ.get("NTFY_PASSWORD", "").strip()
+        self.enabled = bool(self.base and self.password)
+
+    def send(self, topic: str, title: str, body: str, priority: str = "default", tags: str = "",
+             click: str = "") -> bool:
+        if not self.enabled:
+            logger.info("[ntfy:disabled] %s: %s", topic, title[:80])
+            return False
+        import base64
+        auth = base64.b64encode(f"{self.user}:{self.password}".encode()).decode()
+        headers = {"Title": title.encode("ascii", "replace").decode(), "Priority": priority,
+                   "Authorization": f"Basic {auth}", "User-Agent": "tregocon/1.0"}
+        if tags:
+            headers["Tags"] = tags
+        if click:
+            headers["Click"] = click
+        req = urllib.request.Request(f"{self.base}/{topic}", data=body.encode(), method="POST", headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status < 300
+
+
 def _in_background(fn, *args):
     def run():
         try:
@@ -106,6 +143,7 @@ class Comms:
         self.email = EmailProvider()
         self.discord = DiscordProvider()
         self.cooks = DiscordProvider("DISCORD_COOKS_WEBHOOK_URL")  # meal headcounts channel
+        self.ntfy = NtfyProvider()  # organizer's phone
 
     def send_email(self, to, subject, body):
         _in_background(self.email.send, to, subject, body)
@@ -114,6 +152,18 @@ class Comms:
     def post_discord(self, content):
         _in_background(self.discord.send, content)
         return self.discord.enabled
+
+    def push(self, topic, title, body, priority="default", tags="", click=""):
+        _in_background(self.ntfy.send, topic, title, body, priority, tags, click)
+        return self.ntfy.enabled
+
+    def push_admin(self, title, body, priority="default", tags="", click=""):
+        """Organizers' phones (trego-admin)."""
+        return self.push(NtfyProvider.ADMIN_TOPIC, title, body, priority, tags, click)
+
+    def push_games(self, title, body, priority="default", tags="game_die", click=""):
+        """Everyone subscribed to game announcements (trego-games), e.g. a game seeking players."""
+        return self.push(NtfyProvider.GAMES_TOPIC, title, body, priority, tags, click)
 
     def cooks_enabled(self):
         return self.cooks.enabled

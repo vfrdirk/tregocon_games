@@ -35,3 +35,29 @@ then deploy: the Lightsail box pulls `main` from GitHub, rebuilds, runs
 `app.migrate_edgewood_lodges --apply` (idempotent) and the site is
 health-checked. Secrets it needs are listed at the top of the workflow.
 Forgejo is the source of truth; don't merge on GitHub.
+
+## Push notifications (ntfy)
+
+TregoCon runs its own [ntfy](https://ntfy.sh) server at https://ntfy.tregocon.games
+(the `ntfy` service in `docker-compose.prod.yml`, config in `ntfy/`). Nothing is
+open by default:
+
+| Topic | Who can read | Who can post |
+| --- | --- | --- |
+| `trego-admin` | organizers, each with their own login | the site |
+| `trego-games` | anyone; members subscribe with no account | the site |
+
+The site posts as `tregocon-app` through `comms.push_admin` / `comms.push_games`.
+Accounts and rules are applied on every deploy by `ntfy/bootstrap.sh`.
+
+**Subscribing:** in the ntfy app, add the server `https://ntfy.tregocon.games`,
+then the topic. `trego-admin` needs a login; `trego-games` doesn't.
+
+**Adding an organizer** (on the box, in `/opt/tregocon`):
+
+```bash
+docker compose -f docker-compose.prod.yml exec ntfy ntfy user add <name>
+docker compose -f docker-compose.prod.yml exec ntfy ntfy access <name> trego-admin read-only
+```
+
+Remove one with `ntfy user del <name>`.
