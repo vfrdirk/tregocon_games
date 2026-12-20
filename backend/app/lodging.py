@@ -28,7 +28,7 @@ from .models import (
     CommitmentStatus, PaymentStatus, BedConfig, RoomKind, MealRSVP,
 )
 from .auth import get_current_user
-from .comms import comms, tpl_booking, tpl_released
+from .comms import comms, tpl_booking, tpl_released, public_url
 from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(prefix="/api/lodging", tags=["lodging"])
@@ -307,6 +307,11 @@ def send_booking_email(db: DBSession, ev: Event, res: Reservation, what: str):
                              room_title(bunk) if bunk else None, get_bunk_companions(res),
                              reservation_cost(res, ev.lodging_rate_per_night))
     comms.send_email(res.user.email, subj, body)
+    n = len(mask_to_nights(res.nights_bitmask))
+    did = {"confirmed": "booked a room", "changed": "changed their booking"}.get(what, f"booking {what}")
+    comms.push_admin(f"TregoCon: {res.user.display_name} {did}",
+                     f"{room_title(room) if room else '?'}, {n} night{'s' if n != 1 else ''}"
+                     + (f", plus {room_title(bunk)}" if bunk else ""), tags="house", click=public_url())
 
 
 @router.post("/reserve")
@@ -406,6 +411,9 @@ def _release(db: DBSession, ev: Event, res: Reservation, by_admin: bool):
     db.commit()
     subj, body = tpl_released(user.display_name, ev.name, room_title(room) if room else "your room", by_admin)
     comms.send_email(user.email, subj, body)
+    comms.push_admin(f"TregoCon: {user.display_name} released a room" + (" (by an organizer)" if by_admin else ""),
+                     f"{room_title(room) if room else 'Their room'} is free again.", tags="door",
+                     click=public_url())
 
 
 @router.delete("/reserve")

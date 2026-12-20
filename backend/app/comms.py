@@ -1,7 +1,7 @@
-"""Notifications: email (Resend, or AWS SES as a fallback) and Discord
-(channel webhook). There is no SMS.
+"""Notifications: email (Resend, or AWS SES as a fallback), Discord (channel
+webhook) and ntfy push for the organizer's phone. There is no SMS.
 
-The rest of the app calls comms.send_email / comms.post_discord.
+The rest of the app calls comms.send_email / comms.post_discord / comms.push_admin.
 A channel with no credentials is DISABLED and its messages are only logged, so
 the app runs anywhere without accounts. Sending happens on a background thread
 and never raises into a request: a mail outage can't break a booking.
@@ -92,6 +92,29 @@ class DiscordProvider:
         return True
 
 
+class NtfyProvider:
+    """Push to an ntfy topic (NTFY_URL = https://ntfy.sh/<topic>; the topic is the secret).
+    Admin-only alerts: new registrations, bookings, releases. Never members' email or phone."""
+
+    def __init__(self, env_var="NTFY_URL"):
+        self.url = os.environ.get(env_var, "").strip()
+        self.enabled = self.url.startswith("https://")
+
+    def send(self, title: str, body: str, priority: str = "default", tags: str = "", click: str = "") -> bool:
+        if not self.enabled:
+            logger.info("[ntfy:disabled] %s", title[:80])
+            return False
+        headers = {"Title": title.encode("ascii", "replace").decode(), "Priority": priority,
+                   "User-Agent": "tregocon/1.0"}
+        if tags:
+            headers["Tags"] = tags
+        if click:
+            headers["Click"] = click
+        req = urllib.request.Request(self.url, data=body.encode(), method="POST", headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status < 300
+
+
 def _in_background(fn, *args):
     def run():
         try:
@@ -106,6 +129,7 @@ class Comms:
         self.email = EmailProvider()
         self.discord = DiscordProvider()
         self.cooks = DiscordProvider("DISCORD_COOKS_WEBHOOK_URL")  # meal headcounts channel
+        self.ntfy = NtfyProvider()  # organizer's phone
 
     def send_email(self, to, subject, body):
         _in_background(self.email.send, to, subject, body)
@@ -114,6 +138,10 @@ class Comms:
     def post_discord(self, content):
         _in_background(self.discord.send, content)
         return self.discord.enabled
+
+    def push_admin(self, title, body, priority="default", tags="", click=""):
+        _in_background(self.ntfy.send, title, body, priority, tags, click)
+        return self.ntfy.enabled
 
     def cooks_enabled(self):
         return self.cooks.enabled

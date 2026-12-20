@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from .db import get_db
 from .models import User, UserStatus, Session, Photo, Reservation, MealRSVP, GameSignup
-from .comms import comms, tpl_welcome_pending, tpl_approved, tpl_reset
+from .comms import comms, tpl_welcome_pending, tpl_approved, tpl_reset, public_url
 from .security import client_ip, AUTH_PER_IP, LOGIN_FAILS_PER_EMAIL, ACCOUNT_EMAILS_PER_ADDRESS
 
 logger = logging.getLogger("tregocon.auth")
@@ -104,6 +104,9 @@ def _notify_register(user: User):
     comms.send_email(user.email, subj, body)
     comms.send_email(ADMIN_EMAIL, "New TregoCon registration pending approval",
                      f"{user.display_name} ({user.email}) requested an account. Approve in the admin portal.")
+    comms.push_admin(f"TregoCon: {user.display_name} wants an account",
+                     "Waiting for your approval in the admin portal.", priority="high", tags="bust_in_silhouette",
+                     click=public_url())
 
 
 def _notify_approved(user: User, event_name: str):

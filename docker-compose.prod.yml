@@ -37,6 +37,8 @@ services:
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       # Cooks' channel for meal headcounts (daily during event week + on demand)
       DISCORD_COOKS_WEBHOOK_URL: ${DISCORD_COOKS_WEBHOOK_URL:-}
+      # Organizer's phone (ntfy push): new registrations, bookings, releases. Empty = off.
+      NTFY_URL: ${NTFY_URL:-}
       EVENT_TZ: ${EVENT_TZ:-America/Chicago}
       ENABLE_API_DOCS: "false"
       SES_REGION: ${SES_REGION}

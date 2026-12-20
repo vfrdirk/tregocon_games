@@ -5,7 +5,7 @@
 # rebuilds, runs the idempotent data migrations and is health-checked.
 #
 # Repo secrets (Settings > Actions > Secrets):
-#   RESEND_API_KEY / DISCORD_WEBHOOK_URL / DISCORD_COOKS_WEBHOOK_URL
+#   RESEND_API_KEY / DISCORD_WEBHOOK_URL / DISCORD_COOKS_WEBHOOK_URL / NTFY_URL
 #                    app secrets, merged into the box's .env
 #   GH_PUSH_TOKEN    GitHub fine-grained token, Contents: read & write on GH_REPO
 #   SSH_PRIVATE_KEY  key that can log in to the Lightsail box
@@ -76,6 +76,7 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_COOKS_WEBHOOK_URL: ${{ secrets.DISCORD_COOKS_WEBHOOK_URL }}
+          NTFY_URL: ${{ secrets.NTFY_URL }}
         run: |
           for v in SSH_PRIVATE_KEY SSH_KNOWN_HOSTS DEPLOY_USER DEPLOY_HOST; do
             [ -n "${!v}" ] || { echo "secret $v is not set: nothing deployed."; exit 0; }
@@ -85,7 +86,7 @@ jobs:
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$D/known_hosts"
           SSH="ssh -i $D/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$D/known_hosts -o BatchMode=yes $DEPLOY_USER@$DEPLOY_HOST"
           # Ship app secrets over ssh stdin (never on a command line), mode 600.
-          for v in RESEND_API_KEY DISCORD_WEBHOOK_URL DISCORD_COOKS_WEBHOOK_URL; do
+          for v in RESEND_API_KEY DISCORD_WEBHOOK_URL DISCORD_COOKS_WEBHOOK_URL NTFY_URL; do
             if [ -n "${!v}" ]; then printf '%s=%s\n' "$v" "${!v}"; fi
           done | $SSH "umask 077; cat > $APP_DIR/.env.secrets"
           $SSH "APP_DIR=$APP_DIR SHA=$SHA bash -s" <<'REMOTE' | tee "$D/out"
