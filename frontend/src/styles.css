@@ -40,11 +40,11 @@ a { color:var(--brass); text-decoration:underline; text-underline-offset:3px; }
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
 
 /* ---------- controls ---------- */
-button { font:inherit; font-weight:700; min-height:var(--tap); padding:.55rem 1rem; border-radius:var(--r-ctl);
+button, a.button { font:inherit; font-weight:700; min-height:var(--tap); padding:.55rem 1rem; border-radius:var(--r-ctl);
   border:1px solid var(--brass); background:var(--brass); color:var(--ink); cursor:pointer; }
-button:hover { filter:brightness(1.06); }
+button:hover, a.button:hover { filter:brightness(1.06); }
 button:disabled { opacity:.45; cursor:not-allowed; filter:none; }
-button.secondary { background:transparent; color:var(--birch); border-color:var(--moss); }
+button.secondary, a.button.secondary { background:transparent; color:var(--birch); border-color:var(--moss); }
 button.danger { background:var(--ember); border-color:var(--ember); color:var(--ink); }
 button.big { display:block; width:100%; min-height:54px; font-size:1.08rem; margin-top:.8rem; }
 button.wide { display:block; width:100%; margin-top:.4rem; }
@@ -247,3 +247,8 @@ button.ghost-danger { background:transparent; color:var(--ember); border-color:v
 .event-banner .soon { color:var(--brass); }
 .event-banner .closed { color:var(--ember); }
 .consent { font-size:.88rem; color:var(--lichen); font-weight:400; }
+/* game alerts card */
+.notify-card .btnrow { margin:.6rem 0 .3rem; }
+.notify-card ol { margin:.4rem 0 0 1.1rem; padding:0; }
+.notify-card ol li { margin:.25rem 0; }
+a.button { display:inline-block; text-decoration:none; text-align:center; }
