@@ -29,6 +29,7 @@ from .models import (
 )
 from .auth import get_current_user
 from .comms import comms, tpl_booking, tpl_released, public_url
+from .timeutil import event_now
 from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(prefix="/api/lodging", tags=["lodging"])
@@ -57,7 +58,7 @@ def active_event(db: DBSession):
 
 
 def assert_open(ev: Event):
-    now = datetime.utcnow()
+    now = event_now()  # opens/closes are entered as event-local times
     if ev.registration_opens_at and now < ev.registration_opens_at:
         raise HTTPException(status_code=403, detail="Registration not open yet")
     if ev.registration_closes_at and now > ev.registration_closes_at:

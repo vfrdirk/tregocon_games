@@ -23,6 +23,7 @@ from .models import (
 from .auth import get_current_user
 from .lodging import active_event  # reuse
 from .comms import comms
+from .timeutil import event_now
 
 logger = logging.getLogger("tregocon.meals")
 
@@ -246,11 +247,7 @@ HEADCOUNT_HOUR = int(os.environ.get("HEADCOUNT_POST_HOUR", "9"))
 
 
 def _now_local():
-    try:
-        from zoneinfo import ZoneInfo
-        return datetime.now(ZoneInfo(EVENT_TZ)).replace(tzinfo=None)
-    except Exception:  # no tz database: fall back to UTC-6
-        return datetime.utcnow() - timedelta(hours=6)
+    return event_now()
 
 
 def headcount_text(db: DBSession, ev: Event) -> str:
