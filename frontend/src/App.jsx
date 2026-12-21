@@ -42,7 +42,9 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState('lodging');
+  // A link like https://play.tregocon.games/#games (from a game alert) opens that tab.
+  const startView = () => { const h = window.location.hash.slice(1); return ['lodging', 'meals', 'games', 'photos'].includes(h) ? h : 'lodging'; };
+  const [view, setView] = useState(startView);
   const [showRegister, setShowRegister] = useState(false);
   const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get('reset'));
   const clearReset = () => { window.history.replaceState(null, '', window.location.pathname); setResetToken(null); };
@@ -51,7 +53,7 @@ export default function App() {
     try {
       const me = await api('/api/auth/me');
       setUser(me);
-      setView('lodging');
+      setView(startView());
     } catch {
       setUser(null);
     } finally {

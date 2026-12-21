@@ -4,6 +4,40 @@ import { api, SSE_BASE } from '../api.js';
 const TB = { now: 'Now', after_breakfast: 'After breakfast', noon: 'Noon', evening: 'Evening', specific_time: 'Specific time' };
 const fmtTime = (iso) => { if (!iso) return ''; return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
 
+// Game alerts: a public ntfy topic (no account). Shown until dismissed on this device.
+function NotifyCard({ notify }) {
+  const key = 'tc-game-alerts-dismissed';
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(key) === '1'; } catch { return false; } });
+  const [open, setOpen] = useState(false);
+  if (!notify || !notify.enabled) return null;
+  const host = notify.server.replace(/^https?:\/\//, '');
+  const web = `${notify.server}/${notify.topic}`;
+  if (hidden) {
+    return <p className="muted small"><a href="#" onClick={(e) => { e.preventDefault(); setHidden(false); setOpen(true); try { localStorage.removeItem(key); } catch {} }}>Get game alerts on your phone</a></p>;
+  }
+  return (
+    <div className="card notify-card">
+      <div className="row between">
+        <strong>Get game alerts</strong>
+        <button className="secondary small-btn" onClick={() => { setHidden(true); try { localStorage.setItem(key, '1'); } catch {} }} aria-label="Hide game alerts">Hide</button>
+      </div>
+      <p className="muted small">A notification when someone posts a game, when a game is down to its last seat, or when one is cancelled. No account needed.</p>
+      <div className="btnrow">
+        <a className="button" href={`ntfy://${host}/${notify.topic}`}>Open in the ntfy app</a>
+        <a className="button secondary" href={web} target="_blank" rel="noopener">Use your browser</a>
+      </div>
+      <button type="button" className="collapse-toggle" onClick={() => setOpen((v) => !v)}>{open ? '▾' : '▸'} Don't have the app?</button>
+      {open && (
+        <ol className="small">
+          <li>Install ntfy: <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener">Android</a> · <a href="https://apps.apple.com/us/app/ntfy/id1625396347" target="_blank" rel="noopener">iPhone</a></li>
+          <li>Tap <b>+</b>, then <b>Use another server</b> and enter <code>{notify.server}</code></li>
+          <li>Topic: <code>{notify.topic}</code></li>
+        </ol>
+      )}
+    </div>
+  );
+}
+
 export default function Games({ user }) {
   const [games, setGames] = useState([]);
   const [title, setTitle] = useState('');
@@ -13,6 +47,8 @@ export default function Games({ user }) {
   const [posting, setPosting] = useState(false);
   const [err, setErr] = useState('');
   const esRef = useRef(null);
+  const [notify, setNotify] = useState(null);
+  useEffect(() => { api('/api/games').then((d) => setNotify(d.notify || null)).catch(() => {}); }, []);
 
   useEffect(() => {
     const es = new EventSource(SSE_BASE + '/api/games/stream', { withCredentials: true });
@@ -136,6 +172,7 @@ export default function Games({ user }) {
         </form>
       )}
       {err && <p className="err">{err}</p>}
+      <NotifyCard notify={notify} />
 
       {playing.length > 0 && (
         <div className="section now"><h3>Playing now</h3><div className="games">{playing.map((g) => <Card key={g.id} g={g} />)}</div></div>
