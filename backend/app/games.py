@@ -26,6 +26,7 @@ from .models import (
 from .auth import get_current_user
 from .lodging import active_event
 from .comms import comms, public_url, NtfyProvider
+from .timeutil import utc_iso
 
 router = APIRouter(prefix="/api/games", tags=["games"])
 
@@ -131,7 +132,7 @@ def _serialize(ev_id, db, current_user_id=None):
         loc = db.query(Room).filter(Room.id == g.location_room_id).first()
         out.append({
             "id": g.id, "title": g.title, "time_box": g.time_box.value if g.time_box else None,
-            "when": g.when_text, "posted_at": g.posted_at.isoformat() if g.posted_at else None,
+            "when": g.when_text, "posted_at": utc_iso(g.posted_at),
             "scheduled_at": g.scheduled_at.isoformat() if g.scheduled_at else None,
             "location": loc.label if loc else None, "description": g.description,
             "status": g.status.value, "proposed_by": g.proposed_by,

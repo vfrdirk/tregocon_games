@@ -20,6 +20,7 @@ from .models import (
 from .auth import get_current_user
 from .lodging import active_event
 from .comms import comms, tpl_event_open, public_url
+from .timeutil import event_now
 
 router = APIRouter(prefix="/api/event", tags=["event"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin-event"])
@@ -30,7 +31,7 @@ def latest_event(db: DBSession):
 
 
 def registration_state(ev: Event) -> str:
-    now = datetime.utcnow()
+    now = event_now()  # opens/closes are entered as event-local times
     if ev.registration_opens_at and now < ev.registration_opens_at:
         return "closed_not_opened"
     if ev.registration_closes_at and now > ev.registration_closes_at:

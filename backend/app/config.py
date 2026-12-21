@@ -23,6 +23,7 @@ from .auth import get_current_user
 from .security import client_ip, UPLOADS_PER_IP
 from .comms import comms
 from .lodging import active_event
+from .timeutil import utc_iso
 
 router = APIRouter(prefix="/api", tags=["config"])
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/app/uploads")
@@ -172,7 +173,7 @@ def list_photos(user: User = Depends(get_current_user), db: DBSession = Depends(
         g_titles = [g.title for g in db.query(GameSession).filter(GameSession.id.in_(g_ids)).all()] if g_ids else []
         out.append({"id": p.id, "url": p.url, "caption": p.caption,
                     "attendees": att_names, "games": g_titles,
-                    "uploaded_by": p.uploaded_by, "created_at": p.created_at.isoformat() if p.created_at else None})
+                    "uploaded_by": p.uploaded_by, "created_at": utc_iso(p.created_at)})
     return {"photos": out}
 
 
@@ -302,7 +303,7 @@ def list_announcements(user: User = Depends(get_current_user), db: DBSession = D
     out = []
     for a in items:
         au = authors.get(a.author_id)
-        out.append({"id": a.id, "body": a.body, "created_at": a.created_at.isoformat(),
+        out.append({"id": a.id, "body": a.body, "created_at": utc_iso(a.created_at),
                     "author": au.display_name if au else None,
                     "organizer": bool(au and au.status == UserStatus.admin)})
     return {"announcements": out}
