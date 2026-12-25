@@ -190,11 +190,12 @@ def tpl_welcome_pending(display_name: str) -> tuple:
 
 
 def tpl_approved(display_name: str, event_name: str) -> tuple:
-    subj = f"{event_name} — you're approved!"
+    subj = f"{event_name}: you're approved"
     body = (
         f"Hi {display_name},\n\n"
-        f"Your TregoCon registration is approved. When registration opens, log in and "
-        f"reserve your lodging, pick your meals, and post games to the On-Deck board.\n\n"
+        f"Your TregoCon account is approved, so you can log in now:\n{public_url()}\n\n"
+        "Once registration opens you can book your room, pick your meals and post games "
+        "to the board.\n\n"
         "See you there!\n— The TregoCon Crew"
     )
     return subj, body
