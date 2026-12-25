@@ -19,7 +19,7 @@ from .db import get_db
 from .models import (
     Event, User, UserStatus, Announcement, Photo, GameSession, Reservation,
 )
-from .auth import get_current_user
+from .auth import get_current_user, _notify_approved
 from .security import client_ip, UPLOADS_PER_IP
 from .comms import comms
 from .lodging import active_event
@@ -262,11 +262,17 @@ def set_user_status(user_id: int, payload: UserMgmtIn, user: User = Depends(get_
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+    was_pending = target.status == UserStatus.pending
     try:
         target.status = UserStatus(payload.status)
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid status")
     db.commit()
+    # Let people know when they're let in (pending -> member or organizer).
+    # Changes between member and organizer send nothing.
+    if was_pending and target.status != UserStatus.pending:
+        ev = active_event(db)
+        _notify_approved(target, ev.name if ev else "TregoCon")
     return {"status": "ok", "user_id": user_id, "new_status": target.status.value}
 
 
