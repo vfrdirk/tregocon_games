@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session as DBSession
 from .db import get_db
 from .models import (
     Event, GameSession, GameSignup, User, UserStatus,
-    TimeBox, GameStatus, SignupInterest, Room,
+    TimeBox, GameStatus, SignupInterest, Room, BggGame,
 )
 from .auth import get_current_user
 from .lodging import active_event
@@ -99,12 +99,13 @@ def _alert_cancelled(g, by):
 # ---------- schemas ----------
 class GameIn(BaseModel):
     title: str
-    time_box: str = None  # optional structured hint; free-text `when_text` is preferred
-    when: str = None  # free text, e.g. "ASAP", "after dinner", "8pm" (mapped to when_text)
-    scheduled_at: str = None  # ISO, for specific_time
-    location_room_id: int = None
-    description: str = None
-    max_players: int = None  # optional player cap
+    time_box: str | None = None  # optional structured hint; free-text `when_text` is preferred
+    when: str | None = None  # free text, e.g. "ASAP", "after dinner", "8pm" (mapped to when_text)
+    scheduled_at: str | None = None  # ISO, for specific_time
+    location_room_id: int | None = None
+    description: str | None = None
+    max_players: int | None = None  # optional player cap
+    bgg_id: int | None = None  # BoardGameGeek id, when picked from the suggestions
 
 
 class SignupIn(BaseModel):
@@ -136,7 +137,7 @@ def _serialize(ev_id, db, current_user_id=None):
             "scheduled_at": g.scheduled_at.isoformat() if g.scheduled_at else None,
             "location": loc.label if loc else None, "description": g.description,
             "status": g.status.value, "proposed_by": g.proposed_by,
-            "max_players": g.max_players,
+            "max_players": g.max_players, "bgg_id": g.bgg_id,
             "in": [{"user_id": s.user_id, "name": s.user.display_name if s.user else None} for s in ins],
             "maybe": [{"user_id": s.user_id, "name": s.user.display_name if s.user else None} for s in maybes],
             "in_names": in_names, "maybe_names": maybe_names,
@@ -210,10 +211,12 @@ def create_game(payload: GameIn, user: User = Depends(get_current_user), db: DBS
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid time_box")
     sched = payload.scheduled_at and datetime.fromisoformat(payload.scheduled_at)
+    # Only keep an id we know, so a card never links to the wrong page.
+    bgg_id = payload.bgg_id if payload.bgg_id and db.query(BggGame.id).filter(BggGame.id == payload.bgg_id).first() else None
     g = GameSession(
         event_id=ev.id, proposed_by=user.id, title=payload.title, time_box=tb,
         when_text=payload.when, scheduled_at=sched, location_room_id=payload.location_room_id,
-        description=payload.description, max_players=payload.max_players, status=GameStatus.open)
+        description=payload.description, max_players=payload.max_players, bgg_id=bgg_id, status=GameStatus.open)
     db.add(g)
     db.flush()
     # poster implicitly wants to play -> auto-join as "in"
