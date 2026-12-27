@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, SSE_BASE } from '../api.js';
+import GameTitleInput from '../GameTitleInput.jsx';
 
 const TB = { now: 'Now', after_breakfast: 'After breakfast', noon: 'Noon', evening: 'Evening', specific_time: 'Specific time' };
 const fmtTime = (iso) => { if (!iso) return ''; return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
@@ -38,11 +39,23 @@ function NotifyCard({ notify }) {
   );
 }
 
+const bggUrl = (id) => `https://boardgamegeek.com/boardgame/${id}`;
+const range = (a, b) => (a && b && a !== b ? `${a}–${b}` : `${b || a}`);
+const factsLine = (d) => [
+  (d.min_players || d.max_players) && `${range(d.min_players, d.max_players)} player${range(d.min_players, d.max_players) === '1' ? '' : 's'}`,
+  d.best_with && `best with ${d.best_with}`,
+  (d.min_minutes || d.max_minutes) && `${range(d.min_minutes, d.max_minutes)} min`,
+].filter(Boolean).join(' · ');
+
 export default function Games({ user }) {
   const [games, setGames] = useState([]);
   const [title, setTitle] = useState('');
   const [when, setWhen] = useState('');
   const [maxPlayers, setMaxPlayers] = useState('');
+  const [picked, setPicked] = useState(null); // the BGG game behind the title, if one was chosen
+  const [facts, setFacts] = useState('');
+  const autoMax = useRef(''); // the player count we filled in, so we never replace one someone typed
+  const pickRef = useRef(null);
   const [showCancelled, setShowCancelled] = useState(false);
   const [posting, setPosting] = useState(false);
   const [err, setErr] = useState('');
@@ -58,12 +71,32 @@ export default function Games({ user }) {
     return () => es.close();
   }, []);
 
+  const clearPick = () => {
+    pickRef.current = null; setPicked(null); setFacts('');
+    if (autoMax.current) { const was = autoMax.current; autoMax.current = ''; setMaxPlayers((v) => (v === was ? '' : v)); }
+  };
+  const changeTitle = (t) => { setTitle(t); if (picked && t.trim() !== picked.name) clearPick(); };
+  const pickGame = async (g) => {
+    clearPick();
+    pickRef.current = g.id; setPicked(g); setTitle(g.name); setFacts('Looking up player count…');
+    let d = null;
+    try { d = await api(`/api/bgg/games/${g.id}`); } catch { /* fill it in by hand */ }
+    if (pickRef.current !== g.id) return; // another game was picked, or the title changed
+    setFacts(d && d.known ? factsLine(d) : "Couldn't get the player count. You can fill it in yourself.");
+    if (d && d.max_players) {
+      const n = String(d.max_players);
+      setMaxPlayers((v) => { if (v) return v; autoMax.current = n; return n; });
+    }
+  };
+  const closeForm = () => { clearPick(); setTitle(''); setWhen(''); setMaxPlayers(''); setPosting(false); };
+
   const post = async (e) => {
     e.preventDefault(); setErr('');
     if (!title.trim()) return setErr('Title required');
     const body = { title, when: when.trim() || null };
     if (maxPlayers.trim()) body.max_players = parseInt(maxPlayers, 10);
-    try { await api('/api/games', { method: 'POST', body }); setTitle(''); setWhen(''); setMaxPlayers(''); setPosting(false); }
+    if (picked) body.bgg_id = picked.id;
+    try { await api('/api/games', { method: 'POST', body }); closeForm(); }
     catch (e) { setErr(e.message); }
   };
   const signup = async (id, interest) => {
@@ -116,6 +149,7 @@ export default function Games({ user }) {
           {whenLabel(g) && <span className="tb">{whenLabel(g)}</span>}
           {g.posted_at && <span className="posted">· {fmtTime(g.posted_at)}</span>}
           {g.location && <span className="loc">@ {g.location}</span>}
+          {g.bgg_id && <a className="bgg-link small" href={bggUrl(g.bgg_id)} target="_blank" rel="noopener" aria-label={`${g.title} on BoardGameGeek`}>BGG</a>}
         </div>
         {g.description && <div className="gdesc">{g.description}</div>}
         <div className="gsign">
@@ -161,14 +195,16 @@ export default function Games({ user }) {
       </div>
       {posting && (
         <form className="card" onSubmit={post}>
-          <label>Game<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Wingspan" /></label>
+          <GameTitleInput value={title} onChange={changeTitle} onPick={pickGame} />
+          {picked && <p className="muted small" role="status">{facts}{facts && ' · '}<a href={bggUrl(picked.id)} target="_blank" rel="noopener">View on BGG</a></p>}
           <label>When <span className="muted small">(optional)</span><input value={when} onChange={(e) => setWhen(e.target.value)} placeholder="after dinner, 8pm, ASAP" /></label>
           <label>Max players <span className="muted small">(optional)</span><input type="number" min="1" inputMode="numeric" value={maxPlayers} onChange={(e) => setMaxPlayers(e.target.value)} style={{ maxWidth: '9rem' }} /></label>
           <p className="muted small">You're added as a player when you post. The board updates for everyone right away.</p>
           <div className="btnrow">
             <button type="submit">Post game</button>
-            <button type="button" className="secondary" onClick={() => setPosting(false)}>Cancel</button>
+            <button type="button" className="secondary" onClick={closeForm}>Cancel</button>
           </div>
+          <p className="muted small bgg-credit"><a href="https://boardgamegeek.com" target="_blank" rel="noopener">Powered by BoardGameGeek</a></p>
         </form>
       )}
       {err && <p className="err">{err}</p>}

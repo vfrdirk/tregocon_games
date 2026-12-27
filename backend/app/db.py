@@ -32,6 +32,7 @@ _PG_COLUMNS = [
     ("events", "payment_instructions", "ALTER TABLE events ADD COLUMN payment_instructions VARCHAR"),
     ("events", "payment_due", "ALTER TABLE events ADD COLUMN payment_due TIMESTAMP"),
     ("events", "last_headcount_post", "ALTER TABLE events ADD COLUMN last_headcount_post VARCHAR"),
+    ("game_sessions", "bgg_id", "ALTER TABLE game_sessions ADD COLUMN bgg_id INTEGER"),
     ("meal_rsvps", "include_self", "ALTER TABLE meal_rsvps ADD COLUMN include_self BOOLEAN NOT NULL DEFAULT TRUE"),
     ("rooms", "kind", "ALTER TABLE rooms ADD COLUMN kind VARCHAR NOT NULL DEFAULT 'private'"),
     ("reservations", "bunk_room_id", "ALTER TABLE reservations ADD COLUMN bunk_room_id INTEGER REFERENCES rooms(id)"),

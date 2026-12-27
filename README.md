@@ -36,6 +36,20 @@ then deploy: the Lightsail box pulls `main` from GitHub, rebuilds, runs
 health-checked. Secrets it needs are listed at the top of the workflow.
 Forgejo is the source of truth; don't merge on GitHub.
 
+## Game suggestions (BoardGameGeek)
+
+Posting a game suggests titles as you type and fills in the player count.
+
+- **Titles** come from our own `bgg_games` table, never from BGG while typing. BGG only
+  lets signed-in people download its list, so an organizer uploads it in
+  **Admin > games** (once before each event is enough). Expansions are left out.
+  Don't commit the file: this repo is mirrored to GitHub.
+- **Player counts** come from BGG's API the first time a game is picked, then are kept
+  for 90 days. Needs the repo secret `BGG_API_TOKEN`.
+- With no list, no key, or BGG down, people just type the title.
+
+BGG's terms ask for credit where its data is shown.
+
 ## Push notifications (ntfy)
 
 TregoCon runs its own [ntfy](https://ntfy.sh) server at https://ntfy.tregocon.games

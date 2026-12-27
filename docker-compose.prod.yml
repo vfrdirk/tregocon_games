@@ -42,6 +42,8 @@ services:
       NTFY_BASE_URL: http://ntfy:80
       NTFY_USER: tregocon-app
       NTFY_PASSWORD: ${NTFY_APP_PASSWORD:-}
+      # BoardGameGeek API key: player counts on the game board. Empty = no auto-fill.
+      BGG_API_TOKEN: ${BGG_API_TOKEN:-}
       EVENT_TZ: ${EVENT_TZ:-America/Chicago}
       ENABLE_API_DOCS: "false"
       SES_REGION: ${SES_REGION}

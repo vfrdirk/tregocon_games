@@ -1,6 +1,45 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
 
+// BGG's list of games, which powers the suggestions on the game board.
+function GameList() {
+  const [s, setS] = useState(null);
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(null);
+  useEffect(() => { api('/api/admin/bgg/list').then(setS).catch((e) => setNote({ bad: true, text: e.message })); }, []);
+  const upload = async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    if (!file) return;
+    if (file.size > 19 * 1024 * 1024) { setNote({ bad: true, text: "That file is too large. Upload BGG's zip instead of the CSV." }); return; }
+    setBusy(true); setNote(null);
+    const body = new FormData(); body.append('file', file);
+    try { const r = await api('/api/admin/bgg/list', { method: 'POST', body }); setS(r); setNote({ text: `Game list updated: ${r.games.toLocaleString()} games.` }); setFile(null); form.reset(); }
+    catch (er) { setNote({ bad: true, text: er.message }); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card">
+      <h3>Game list</h3>
+      <p className="muted">Suggests names when someone posts a game. Update it before each event so new releases show up.</p>
+      {s && (s.games
+        ? <p>{s.games.toLocaleString()} games, updated {new Date(s.updated_at).toLocaleDateString()}</p>
+        : <p>No list yet, so people type game names by hand.</p>)}
+      {s && !s.key_set && <p className="err">The BoardGameGeek key isn't set (BGG_API_TOKEN), so player counts won't fill in.</p>}
+      <form onSubmit={upload}>
+        <ol className="small">
+          <li>Sign in to BoardGameGeek and open <a href="https://boardgamegeek.com/data_dumps/bg_ranks" target="_blank" rel="noopener">its data download page</a>.</li>
+          <li>Download the latest file. The zip or the CSV inside it both work.</li>
+          <li>Choose it here.</li>
+        </ol>
+        <label>File<input type="file" accept=".csv,.zip" onChange={(e) => setFile(e.target.files[0] || null)} /></label>
+        <button type="submit" disabled={!file || busy}>{busy ? 'Updating…' : 'Update game list'}</button>
+      </form>
+      {note && <p className={note.bad ? 'err' : 'ok'} role="status">{note.text}</p>}
+    </div>
+  );
+}
+
 export default function Admin() {
   const [tab, setTab] = useState('dashboard');
   const [dash, setDash] = useState(null);
@@ -179,7 +218,7 @@ export default function Admin() {
     <div>
       <h2>Admin</h2>
       <nav className="subnav">
-        {['dashboard', 'bookings', 'meals', 'users', 'rooms', 'config', 'comms'].map((t) => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}
+        {['dashboard', 'bookings', 'meals', 'games', 'users', 'rooms', 'config', 'comms'].map((t) => <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>{t}</button>)}
       </nav>
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="err">{err}</p>}
@@ -373,6 +412,8 @@ export default function Admin() {
           ))}
         </div>
       )}
+
+      {tab === 'games' && <GameList />}
 
       {tab === 'comms' && comms && (
         <div className="card">

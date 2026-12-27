@@ -252,3 +252,12 @@ button.ghost-danger { background:transparent; color:var(--ember); border-color:v
 .notify-card ol { margin:.4rem 0 0 1.1rem; padding:0; }
 .notify-card ol li { margin:.25rem 0; }
 a.button { display:inline-block; text-decoration:none; text-align:center; }
+/* game title suggestions */
+.suggest { position:relative; margin:.6rem 0 .2rem; }
+.suggest label { margin-top:0; }
+.suggest ul { position:absolute; z-index:20; left:0; right:0; top:100%; margin:0; padding:.25rem; list-style:none; max-height:50vh; overflow-y:auto;
+  background:var(--spruce-2); border:1px solid var(--moss); border-radius:var(--r-ctl); box-shadow:0 10px 28px rgba(0,0,0,.45); }
+.suggest li { min-height:var(--tap); padding:.55rem .6rem; border-radius:8px; cursor:pointer; }
+.suggest li:hover, .suggest li.active { background:var(--moss); }
+.bgg-credit { margin-top:.8rem; }
+.bgg-link { margin-left:.4rem; }

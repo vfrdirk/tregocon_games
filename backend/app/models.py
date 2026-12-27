@@ -219,9 +219,28 @@ class GameSession(Base):
     location_room_id = Column(Integer, ForeignKey("rooms.id"), nullable=True)
     description = Column(String, nullable=True)
     max_players = Column(Integer, nullable=True)  # optional cap; null = unlimited
+    bgg_id = Column(Integer, nullable=True)  # set when picked from the BGG suggestions
     status = Column(SAEnum(GameStatus), default=GameStatus.open)
     event = relationship("Event", back_populates="game_sessions")
     signups = relationship("GameSignup", back_populates="game_session", cascade="all, delete-orphan")
+
+
+class BggGame(Base):
+    """A game from BoardGameGeek's list. Player counts are filled in when first needed."""
+    __tablename__ = "bgg_games"
+    id = Column(Integer, primary_key=True, autoincrement=False)  # BGG's own id
+    name = Column(String, nullable=False)
+    search = Column(String, nullable=False)  # bgg.normalize(name)
+    year = Column(Integer, nullable=True)
+    rank = Column(Integer, nullable=True)
+    users_rated = Column(Integer, nullable=False, default=0)
+    listed_at = Column(DateTime, nullable=False)
+    min_players = Column(Integer, nullable=True)
+    max_players = Column(Integer, nullable=True)
+    best_with = Column(String, nullable=True)  # as BGG words it, e.g. "3" or "4–5"
+    min_minutes = Column(Integer, nullable=True)
+    max_minutes = Column(Integer, nullable=True)
+    details_at = Column(DateTime, nullable=True)
 
 
 class GameSignup(Base):

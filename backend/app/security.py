@@ -68,3 +68,5 @@ LOGIN_FAILS_PER_EMAIL = RateLimiter(limit=8, window=900)
 ACCOUNT_EMAILS_PER_ADDRESS = RateLimiter(limit=3, window=3600)
 # Per IP: photo uploads.
 UPLOADS_PER_IP = RateLimiter(limit=30, window=3600)
+# Per person: game lookups that have to ask BoardGameGeek (saved ones are free).
+BGG_DETAILS_PER_USER = RateLimiter(limit=40, window=600)

@@ -9,6 +9,7 @@ from . import lodging
 from . import events
 from . import meals
 from . import games
+from . import bgg
 from . import config
 
 import os
@@ -39,6 +40,8 @@ app.include_router(events.admin_router)
 app.include_router(meals.router)
 app.include_router(meals.admin_router)
 app.include_router(games.router)
+app.include_router(bgg.router)
+app.include_router(bgg.admin_router)
 app.include_router(config.router)
 config.mount_static(app)
 
