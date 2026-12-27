@@ -204,7 +204,7 @@ export default function Games({ user }) {
             <button type="submit">Post game</button>
             <button type="button" className="secondary" onClick={closeForm}>Cancel</button>
           </div>
-          <a className="bgg-credit" href="https://boardgamegeek.com" target="_blank" rel="noopener"><img src="/powered-by-bgg.png" alt="Powered by BGG" width="150" height="45" /></a>
+          <a className="bgg-credit" href="https://boardgamegeek.com" target="_blank" rel="noopener"><img src="/powered-by-bgg.svg" alt="Powered by BGG" width="162" height="36" /></a>
         </form>
       )}
       {err && <p className="err">{err}</p>}

@@ -259,7 +259,6 @@ a.button { display:inline-block; text-decoration:none; text-align:center; }
   background:var(--spruce-2); border:1px solid var(--moss); border-radius:var(--r-ctl); box-shadow:0 10px 28px rgba(0,0,0,.45); }
 .suggest li { min-height:var(--tap); padding:.55rem .6rem; border-radius:8px; cursor:pointer; }
 .suggest li:hover, .suggest li.active { background:var(--moss); }
-/* the logo has dark lettering, so it sits on white; its colors are left alone */
-.bgg-credit { display:inline-block; margin-top:.9rem; padding:.1rem .3rem; background:#fff; border-radius:8px; }
+.bgg-credit { display:inline-block; margin-top:.9rem; }
 .bgg-credit img { display:block; }
 .bgg-link { margin-left:.4rem; }
