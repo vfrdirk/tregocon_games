@@ -44,8 +44,8 @@ export default function Admin() {
   const [tab, setTab] = useState('dashboard');
   const [dash, setDash] = useState(null);
   const [users, setUsers] = useState([]);
-  const [uq, setUq] = useState('');
   const [waitlists, setWaitlists] = useState([]);
+  const [uq, setUq] = useState('');
   const [comms, setComms] = useState(null);
   const [cfg, setCfg] = useState({ name: '', resort_name: '', event_start: '', event_end: '', opens_at: '', closes_at: '', lodging_rate_per_night_cents: 5000, meal_price_per_service_cents: 0, payment_instructions: '', payment_due: '' });
 
@@ -104,6 +104,10 @@ export default function Admin() {
     } catch (e) { setErr(e.message); }
   };
   const loadUsers = async () => { try { setUsers((await api('/api/admin/users')).users); } catch (e) { setErr(e.message); } };
+  const removeWaiting = async (e, lodge) => {
+    if (!window.confirm(`Take ${e.user} off the ${lodge} waitlist?${e.status === 'offered' ? ` The room held for them goes to the next person.` : ''}`)) return;
+    try { await api(`/api/admin/waitlist/${e.id}`, { method: 'DELETE' }); await loadBookings(); } catch (err) { setErr(err.message); }
+  };
   const loadBookings = async () => {
     try {
       const [b, d] = await Promise.all([api('/api/admin/reservations'), api('/api/lodging/availability')]);
@@ -180,10 +184,6 @@ export default function Admin() {
   }, [tab]);
 
   const setStatus = async (id, status) => { try { await api(`/api/admin/users/${id}`, { method: 'POST', body: { status } }); await loadUsers(); } catch (e) { setErr(e.message); } };
-  const removeWaiting = async (e, lodge) => {
-    if (!window.confirm(`Take ${e.user} off the ${lodge} waitlist?${e.status === 'offered' ? ` The room held for them goes to the next person.` : ''}`)) return;
-    try { await api(`/api/admin/waitlist/${e.id}`, { method: 'DELETE' }); await loadBookings(); } catch (err) { setErr(err.message); }
-  };
   const changeAccess = (u, status) => {
     if (status === u.status) return;
     if ((status === 'admin' || u.status === 'admin') && !window.confirm(status === 'admin' ? `Make ${u.display_name} an organizer? They'll see everyone's contact details and can change bookings.` : `Remove organizer access from ${u.display_name}?`)) return;
