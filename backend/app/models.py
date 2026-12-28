@@ -13,7 +13,7 @@ import enum
 
 from sqlalchemy import (
     Column, Integer, String, Boolean, DateTime, Date, ForeignKey,
-    Table, UniqueConstraint, Enum as SAEnum,
+    Table, UniqueConstraint, Index, Enum as SAEnum,
 )
 from sqlalchemy.orm import relationship, declarative_base
 
@@ -285,3 +285,24 @@ class Announcement(Base):
     author_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     body = Column(String, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class RateHit(Base):
+    """One counted attempt for a rate limiter (security.RateLimiter). Kept in
+    the database so a deploy or restart doesn't reset the limits. `key` is a
+    SHA-256 of the IP, email or user id, never the value itself."""
+    __tablename__ = "rate_hits"
+    id = Column(Integer, primary_key=True)
+    bucket = Column(String(40), nullable=False)
+    key = Column(String(64), nullable=False)
+    at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    __table_args__ = (Index("ix_rate_hits_bucket_key_at", "bucket", "key", "at"),)
+
+
+class EmailSend(Base):
+    """One email handed to the provider, for the daily/monthly quota guard.
+    No recipient is stored."""
+    __tablename__ = "email_sends"
+    id = Column(Integer, primary_key=True)
+    at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    kind = Column(String(20), nullable=False, default="account")

@@ -119,10 +119,19 @@ def notify_open(user: User = Depends(get_current_user), db: DBSession = Depends(
         raise HTTPException(status_code=400, detail="Event is not open; cannot notify")
     url = public_url()
     subj, body = tpl_event_open(ev.name, url)
+    members = db.query(User).filter(User.status.in_([UserStatus.approved, UserStatus.admin])).all()
+    if comms.email.enabled:
+        room = comms.quota.room("bulk")
+        if room < len(members):
+            # All or nothing: a half-sent blast is worse than waiting a day.
+            raise HTTPException(status_code=409, detail=(
+                f"That's {len(members)} emails, but only {room} can go out right now without using "
+                f"the {comms.quota.reserve} kept for password resets and bookings. Try again tomorrow; "
+                f"nothing was sent."))
     comms.post_discord(f"**{ev.name} registration is open!** Book your room at {url}")
     sent = 0
-    for u in db.query(User).filter(User.status.in_([UserStatus.approved, UserStatus.admin])).all():
-        if comms.send_email(u.email, subj, body):
+    for u in members:
+        if comms.send_email(u.email, subj, body, kind="bulk"):
             sent += 1
     return {"status": "ok", "notified": sent, "email_enabled": comms.email.enabled}
 
@@ -133,7 +142,8 @@ def comms_status(user: User = Depends(get_current_user), db: DBSession = Depends
         raise HTTPException(status_code=403, detail="Admin only")
     return {"email_enabled": comms.email.enabled, "email_provider": comms.email.name,
             "email_from": comms.email.from_email,
-            "discord_enabled": comms.discord.enabled, "cooks_enabled": comms.cooks.enabled}
+            "discord_enabled": comms.discord.enabled, "cooks_enabled": comms.cooks.enabled,
+            "email_usage": comms.quota.usage(db) if comms.email.enabled else None}
 
 
 # ---------- admin dashboard summary ----------
