@@ -173,6 +173,11 @@ class Reservation(Base):
     # Kids (companions) sleeping in a bunk room instead of the reserved room.
     bunk_room_id = Column(Integer, ForeignKey("rooms.id"), nullable=True)
     bunk_companions = Column(String, default="[]", server_default="[]")
+    # For the cooks: allergies or diet needs for anyone in the group. Shown to
+    # organizers and in the cooks' headcount post with the booker's name.
+    dietary_notes = Column(String, nullable=True)
+    # When they expect to get there, e.g. "Thu around 7pm" (free text).
+    arrival = Column(String, nullable=True)
     event = relationship("Event", back_populates="reservations")
     room = relationship("Room", back_populates="reservations", foreign_keys=[room_id])
     bunk_room = relationship("Room", foreign_keys=[bunk_room_id])

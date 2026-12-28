@@ -257,6 +257,21 @@ def headcount_text(db: DBSession, ev: Event) -> str:
         n = sum(eaters(r) for r in rows)
         vols = [v.get("dish") or v.get("name") for v in json.loads(m.volunteers or "[]") if v.get("dish") or v.get("name")]
         lines.append(f"\u2022 {meal_label(m)}: **{n}**" + (f" (bringing: {', '.join(vols)})" if vols else ""))
+    notes = [(r.user.display_name, r.dietary_notes) for r in
+             db.query(Reservation).filter(Reservation.event_id == ev.id, Reservation.dietary_notes.isnot(None)).all()
+             if (r.dietary_notes or "").strip()]
+    if notes:
+        lines.append("**Diet notes**")
+        shown, budget = 0, 1900 - sum(len(x) + 1 for x in lines) - 120  # Discord's limit, minus the footer
+        for name, note in sorted(notes, key=lambda x: x[0].lower()):
+            line = f"\u2022 {name}'s group: {note[:200]}"
+            if budget - len(line) - 1 < 0:
+                break
+            lines.append(line)
+            budget -= len(line) + 1
+            shown += 1
+        if shown < len(notes):
+            lines.append(f"\u2026and {len(notes) - shown} more in Admin \u203a Bookings.")
     days = (ev.event_start.date() - _now_local().date()).days if ev.event_start else None
     if days is not None and days > 0:
         lines.append(f"{days} day{'s' if days != 1 else ''} until the weekend. Counts can still change until sign-ups close; "

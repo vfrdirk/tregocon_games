@@ -39,6 +39,50 @@ const cleanNote = (n) => (n || '')
   .trim()
   .replace(/^./, (c) => c.toUpperCase());
 
+// Diet notes and arrival time, saved separately from the booking itself.
+function TripNotes({ mine, onSaved }) {
+  const [open, setOpen] = useState(false);
+  const [diet, setDiet] = useState(mine.dietary_notes || '');
+  const [arrival, setArrival] = useState(mine.arrival || '');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+  const has = mine.dietary_notes || mine.arrival;
+  const save = async (e) => {
+    e.preventDefault(); setSaving(true); setMsg('');
+    try {
+      const r = await api('/api/lodging/my-reservation/notes', { method: 'PUT', body: { dietary_notes: diet, arrival } });
+      onSaved(r); setOpen(false);
+    } catch (err) { setMsg(err.message); } finally { setSaving(false); }
+  };
+  if (!open) {
+    return (
+      <div className="tripnotes">
+        {mine.arrival && <div className="small"><span className="muted">Arriving:</span> {mine.arrival}</div>}
+        {mine.dietary_notes && <div className="small"><span className="muted">Diet notes:</span> {mine.dietary_notes}</div>}
+        <button type="button" className="linklike small" onClick={() => { setDiet(mine.dietary_notes || ''); setArrival(mine.arrival || ''); setOpen(true); }}>
+          {has ? 'Edit diet notes or arrival time' : 'Add diet notes or your arrival time'}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <form className="tripnotes" onSubmit={save}>
+      <label>Food allergies or diet needs for your group
+        <textarea rows={2} maxLength={300} placeholder="e.g. Sam: no peanuts. I'm vegetarian." value={diet} onChange={(e) => setDiet(e.target.value)} />
+      </label>
+      <div className="muted small" style={{ marginTop: '-.2rem' }}>The cooks see this with your name.</div>
+      <label>When will you get there?
+        <input type="text" maxLength={60} placeholder="e.g. Thursday around 7pm" value={arrival} onChange={(e) => setArrival(e.target.value)} />
+      </label>
+      {msg && <div className="err small">{msg}</div>}
+      <div className="btnrow">
+        <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save notes'}</button>
+        <button type="button" className="secondary" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 function PartyEditor({ nights, setNights, partner, setPartner, kids, setKids, bunkAllowed = true }) {
   const setKid = (i, patch) => setKids((ks) => ks.map((k, j) => (j === i ? { ...k, ...patch } : k)));
   return (
@@ -308,6 +352,7 @@ export default function Lodging() {
           {ev.event_start && ev.event_end && (
             <p className="small"><a href={icsHref(ev, mine.room_label)} download="tregocon.ics">Add the weekend to your calendar</a></p>
           )}
+          <TripNotes key={`${mine.dietary_notes}|${mine.arrival}`} mine={mine} onSaved={(r) => setMine({ ...mine, ...r })} />
           {!editing && !confirmRelease && (
             <div className="btnrow">
               <button onClick={startEdit}>Change nights or people</button>

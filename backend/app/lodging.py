@@ -251,7 +251,35 @@ def my_reservation(user: User = Depends(get_current_user), db: DBSession = Depen
         "bunk_room_id": res.bunk_room_id,
         "bunk_room_label": room_title(bunk) if bunk else None,
         "cost_cents": reservation_cost(res, ev.lodging_rate_per_night),
+        "dietary_notes": res.dietary_notes or "", "arrival": res.arrival or "",
     }}
+
+
+class NotesIn(BaseModel):
+    dietary_notes: str = ""
+    arrival: str = ""
+
+
+def _clean_note(text: str, limit: int) -> str | None:
+    text = " ".join((text or "").split())  # one line, no control characters
+    text = "".join(ch for ch in text if ch.isprintable())
+    if len(text) > limit:
+        raise HTTPException(status_code=422, detail=f"Please keep that under {limit} characters")
+    return text or None
+
+
+@router.put("/my-reservation/notes")
+def save_my_notes(payload: NotesIn, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    """Diet notes and arrival time for the cooks and organizers. Saving these
+    never changes the booking itself, so it works after registration closes."""
+    ev = active_event(db)
+    res = db.query(Reservation).filter(Reservation.event_id == ev.id, Reservation.user_id == user.id).first() if ev else None
+    if not res:
+        raise HTTPException(status_code=404, detail="Book a room first")
+    res.dietary_notes = _clean_note(payload.dietary_notes, 300)
+    res.arrival = _clean_note(payload.arrival, 60)
+    db.commit()
+    return {"status": "ok", "dietary_notes": res.dietary_notes or "", "arrival": res.arrival or ""}
 
 
 def lock_rooms(db: DBSession, ev: Event, *room_ids):
@@ -511,7 +539,8 @@ def admin_list_reservations(user: User = Depends(get_current_user), db: DBSessio
                     "nights": mask_to_nights(r.nights_bitmask), "companions": get_companions(r),
                     "bunk_room": room_title(bunk) if bunk else None, "bunk_companions": get_bunk_companions(r),
                     "commitment": r.commitment_status.value, "payment": r.payment_status.value,
-                    "cost_cents": reservation_cost(r, ev.lodging_rate_per_night)})
+                    "cost_cents": reservation_cost(r, ev.lodging_rate_per_night),
+                    "dietary_notes": r.dietary_notes or "", "arrival": r.arrival or ""})
     out.sort(key=lambda x: (x["lodge"], x["room_label"] or "", x["user"]))
     return {"reservations": out}
 
@@ -585,13 +614,15 @@ def admin_roster_csv(user: User = Depends(get_current_user), db: DBSession = Dep
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Name", "Email", "Phone", "Room", "Nights", "In the room with them",
-                "Bunk room", "Kids in the bunk room", "People", "Lodging total", "Payment", "Commitment"])
+                "Bunk room", "Kids in the bunk room", "People", "Lodging total", "Payment", "Commitment",
+                "Arriving", "Diet notes"])
     for r in rows:
         people = 1 + len(r["companions"]) + len(r["bunk_companions"])
         w.writerow([_csv_safe(x) for x in (
             r["user"], r["email"], r["phone"], r["room"], " ".join(n.capitalize() for n in r["nights"]),
             "; ".join(r["companions"]), r["bunk_room"] or "", "; ".join(r["bunk_companions"]),
-            people, f"{r['cost_cents'] / 100:.2f}", r["payment"], r["commitment"])])
+            people, f"{r['cost_cents'] / 100:.2f}", r["payment"], r["commitment"],
+            r["arrival"], r["dietary_notes"])])
     name = f"tregocon-{ev.year if ev else 'roster'}-roster.csv"
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{name}"',
