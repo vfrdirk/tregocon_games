@@ -159,8 +159,17 @@ export default function Lodging() {
   const load = async () => {
     const [av, my, lg] = await Promise.all([api('/api/lodging/availability'), api('/api/lodging/my-reservation'),
       api('/api/meals/ledger/me').catch(() => null)]);
+    // A room held for you from the waitlist is open to you (and only you).
+    for (const l of av.lodges || []) for (const r of l.rooms) if (r.held_for_you) r.spaces_left = r.capacity;
     setData(av); setMine(my.reservation); setLedger(lg);
   };
+
+  const wl = async (path, okMsg) => {
+    setErr(''); setMsg('');
+    try { const r = await api(`/api/lodging/waitlist/${path}`, { method: 'POST' }); await load(); if (okMsg) setMsg(okMsg(r)); }
+    catch (e) { setErr(e.message); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  };
+  const fmtWhen = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
 
   const rate = data?.event?.rate_per_night_cents ?? 5000;
@@ -324,6 +333,24 @@ export default function Lodging() {
       {msg && <p className="ok" role="status">{msg}</p>}
       {err && !chosen && <p className="err" role="alert">{err}</p>}
 
+      {data.my_offer && (() => {
+        const o = data.my_offer;
+        const room = allRooms.find((r) => r.id === o.room_id);
+        return (
+          <div className="card offer" role="status">
+            <h3>A room opened up for you</h3>
+            <p><strong>{o.room_label}</strong> in {o.lodge} is held for you until <strong>{fmtWhen(o.expires_at)}</strong>. After that it goes to the next person on the waitlist.</p>
+            <div className="btnrow">
+              {mine
+                ? <button onClick={() => wl('offer/accept', (r) => `Done: you're in ${r.room_label} now.`)}>Move my booking there</button>
+                : room && <button onClick={() => choose(room)}>Book {o.room_label}</button>}
+              <button className="secondary" onClick={() => window.confirm(`Pass on ${o.room_label}? It goes to the next person and you leave the ${o.lodge} waitlist.`) && wl('offer/decline', () => 'No problem. The room has gone to the next person.')}>No thanks</button>
+            </div>
+            {mine && <p className="muted small">Your nights and who's coming stay the same; your current room is let go.</p>}
+          </div>
+        );
+      })()}
+
       {mine && (
         <div className="card your-room">
           <h3>Your room</h3>
@@ -422,6 +449,27 @@ export default function Lodging() {
                 <span className="lodge-name">{lg.name}</span>
                 <span className={'lodge-count' + (open.length ? ' has' : '')}>{full ? 'Full' : `${open.length} of ${privates.length} open`}</span>
               </button>
+              {(() => {
+                const w = lg.waitlist || { count: 0 };
+                const inThisLodge = mine && mine.room_kind !== 'bunk' && (mine.room_label || '').endsWith(`(${lg.name})`);
+                const heldForMe = data.my_offer && data.my_offer.lodge_id === lg.id;
+                if (inThisLodge || heldForMe || (open.length > 0 && !w.my_position)) return null;
+                return (
+                  <div className="waitlist">
+                    {w.my_position ? (
+                      <>
+                        <span>You're number {w.my_position} in line for a room here.</span>
+                        <button type="button" className="linklike small" onClick={() => window.confirm(`Leave the ${lg.name} waitlist?`) && wl(`${lg.id}/leave`, () => `You've left the ${lg.name} waitlist.`)}>Leave the waitlist</button>
+                      </>
+                    ) : (
+                      <>
+                        <span>{w.count ? `${w.count} ${w.count === 1 ? 'person is' : 'people are'} waiting. ` : ''}When a room here opens, the next person in line gets it held for a day.</span>
+                        <button type="button" className="small-btn" onClick={() => wl(`${lg.id}/join`, (r) => `You're on the ${lg.name} waitlist, number ${r.position} in line. We'll email you when a room opens.`)}>Join the waitlist</button>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
               {!collapsed && (
                 <>
                   {lg.description && <p className="muted small">{lg.description}</p>}
@@ -441,7 +489,7 @@ export default function Lodging() {
                   {openTaken[lg.id] && taken.map((r) => (
                     <div key={r.id} className="taken-row">
                       <span>{r.label}</span>
-                      <span className="muted">{r.occupants.filter((o) => !o.is_guest).map((o) => o.display_name).join(', ')}</span>
+                      <span className="muted">{r.occupants.length ? r.occupants.filter((o) => !o.is_guest).map((o) => o.display_name).join(', ') : (r.held_until ? 'Held for the waitlist' : '')}</span>
                     </div>
                   ))}
                   {bunks.length > 0 && (

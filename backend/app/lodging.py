@@ -130,9 +130,23 @@ def room_people(db: DBSession, room: Room, exclude_res_id: int = None):
     return n
 
 
-def room_is_booked(db: DBSession, room: Room, exclude_res_id: int = None):
+def active_hold(db: DBSession, room: Room):
+    """The waitlist offer currently holding this private room, if any."""
+    from .models import WaitlistEntry
+    return db.query(WaitlistEntry).filter(WaitlistEntry.room_id == room.id, WaitlistEntry.status == "offered",
+                                          WaitlistEntry.offer_expires_at > datetime.utcnow()).first()
+
+
+def room_is_booked(db: DBSession, room: Room, exclude_res_id: int = None, for_user_id: int = None):
+    """Taken = someone has booked it, or (private rooms) it's being held for
+    someone on the waitlist other than for_user_id."""
     q = db.query(Reservation).filter(Reservation.room_id == room.id)
-    return _others(q, exclude_res_id).first() is not None
+    if _others(q, exclude_res_id).first() is not None:
+        return True
+    if is_bunk(room):
+        return False
+    hold = active_hold(db, room)
+    return bool(hold and hold.user_id != for_user_id)
 
 
 def room_spaces_left(db: DBSession, room: Room, exclude_res_id: int = None):
@@ -189,6 +203,35 @@ class RoomUpdate(BaseModel):
     notes: str = None
 
 
+def hold_info(db, room, user):
+    from .timeutil import utc_iso
+    if is_bunk(room) or db.query(Reservation).filter(Reservation.room_id == room.id).first():
+        return {}
+    h = active_hold(db, room)
+    if not h:
+        return {}
+    return {"held_until": utc_iso(h.offer_expires_at), "held_for_you": h.user_id == user.id}
+
+
+def lodge_waitlist_info(db, ev, lodge, user):
+    from .waitlist import line
+    q = line(db, ev, lodge)
+    mine = next((i + 1 for i, e in enumerate(q) if e.user_id == user.id), None)
+    return {"count": len(q), "my_position": mine}
+
+
+def my_offer(db, ev, user):
+    from .models import WaitlistEntry
+    from .timeutil import utc_iso
+    e = db.query(WaitlistEntry).filter(WaitlistEntry.event_id == ev.id, WaitlistEntry.user_id == user.id,
+                                       WaitlistEntry.status == "offered",
+                                       WaitlistEntry.offer_expires_at > datetime.utcnow()).first()
+    if not e or not e.room:
+        return None
+    return {"entry_id": e.id, "room_id": e.room_id, "room_label": e.room.label, "lodge": e.lodge.name,
+            "lodge_id": e.lodge_id, "expires_at": utc_iso(e.offer_expires_at)}
+
+
 # ---------- availability (members only: it shows who is away which nights) ----------
 @router.get("/availability")
 def availability(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
@@ -210,8 +253,10 @@ def availability(user: User = Depends(get_current_user), db: DBSession = Depends
                 "capacity": r.capacity,
                 "notes": r.notes, "occupants": room_occupants(db, r, rate),
                 "spaces_left": room_spaces_left(db, r),
+                **hold_info(db, r, user),
             })
-        out.append({"id": lg.id, "name": lg.name, "description": lg.description, "rooms": rooms})
+        out.append({"id": lg.id, "name": lg.name, "description": lg.description, "rooms": rooms,
+                    "waitlist": lodge_waitlist_info(db, ev, lg, user)})
     priv = private_rooms(db, ev)
     left = private_rooms_left(db, ev)
     return {
@@ -227,6 +272,7 @@ def availability(user: User = Depends(get_current_user), db: DBSession = Depends
         "private_rooms_left": left,
         "bunks_open_to_adults": left == 0,
         "lodges": out,
+        "my_offer": my_offer(db, ev, user),
     }
 
 
@@ -293,7 +339,8 @@ def lock_rooms(db: DBSession, ev: Event, *room_ids):
 
 
 def check_placement(db: DBSession, ev: Event, room: Room, companions: list, bunk_kids: list,
-                    bunk_room: Room, exclude_res_id: int = None, as_admin: bool = False):
+                    bunk_room: Room, exclude_res_id: int = None, as_admin: bool = False,
+                    for_user_id: int = None):
     """Raise if this party can't go in room (+ bunk_room for kids). The rooms
     must already be locked with lock_rooms."""
     in_room = 1 + len(companions)
@@ -310,7 +357,9 @@ def check_placement(db: DBSession, ev: Event, room: Room, companions: list, bunk
         if room_spaces_left(db, room, exclude_res_id) < in_room:
             raise HTTPException(status_code=409, detail="That bunk room doesn't have enough spots left")
     else:
-        if room_is_booked(db, room, exclude_res_id):
+        if room_is_booked(db, room, exclude_res_id, for_user_id=for_user_id):
+            if not db.query(Reservation).filter(Reservation.room_id == room.id).first() and active_hold(db, room):
+                raise HTTPException(status_code=409, detail="That room is being held for someone on the waitlist.")
             raise HTTPException(status_code=409,
                                 detail="That room is already taken. Each private room goes to one person or couple.")
         if in_room > room.capacity:
@@ -367,7 +416,7 @@ def reserve(payload: ReserveIn, user: User = Depends(get_current_user), db: DBSe
     if not room:
         raise HTTPException(status_code=404, detail="Room not found")
     bunk_room = rooms.get(payload.bunk_room_id) if bunk_kids else None
-    check_placement(db, ev, room, companions, bunk_kids, bunk_room)
+    check_placement(db, ev, room, companions, bunk_kids, bunk_room, for_user_id=user.id)
 
     res = Reservation(
         event_id=ev.id, room_id=room.id, user_id=user.id, nights_bitmask=mask,
@@ -382,6 +431,8 @@ def reserve(payload: ReserveIn, user: User = Depends(get_current_user), db: DBSe
     except IntegrityError:  # a second tab booked for the same user at the same moment
         db.rollback()
         raise HTTPException(status_code=409, detail="You already have a room for this event.")
+    from .waitlist import after_booking
+    after_booking(db, ev, user, room)
     send_booking_email(db, ev, res, "confirmed")
     return {"status": "ok", "nights": mask_to_nights(mask),
             "companions": companions, "bunk_companions": bunk_kids,
@@ -443,6 +494,8 @@ def _release(db: DBSession, ev: Event, res: Reservation, by_admin: bool):
     comms.push_admin(f"TregoCon: {user.display_name} released a room" + (" (by an organizer)" if by_admin else ""),
                      f"{room_title(room) if room else 'Their room'} is free again.", tags="door",
                      click=public_url())
+    from .waitlist import process_waitlist
+    process_waitlist(db, ev)
 
 
 @router.delete("/reserve")
@@ -576,6 +629,9 @@ def admin_change_reservation(res_id: int, payload: AdminChangeIn, user: User = D
     db.commit()
     if payload.notify:
         send_booking_email(db, ev, res, "changed by an organizer")
+    from .waitlist import after_booking, process_waitlist
+    after_booking(db, ev, res.user, db.query(Room).filter(Room.id == res.room_id).first())
+    process_waitlist(db, ev)  # the room they left may have freed up
     return {"status": "ok"}
 
 
@@ -591,6 +647,8 @@ def admin_release_reservation(res_id: int, notify: bool = True, user: User = Dep
         db.delete(res)
         db.query(MealRSVP).filter(MealRSVP.user_id == res.user_id).delete()
         db.commit()
+        from .waitlist import process_waitlist
+        process_waitlist(db, ev)
     else:
         _release(db, ev, res, by_admin=True)
     return {"status": "ok"}

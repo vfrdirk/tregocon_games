@@ -347,6 +347,30 @@ def tpl_booking(display_name: str, event_name: str, what: str, room: str, nights
     return subj, "\n".join(lines)
 
 
+def tpl_waitlist_offer(display_name: str, event_name: str, room: str, lodge: str, until: str) -> tuple:
+    subj = f"{event_name}: a room opened up in {lodge}"
+    body = (
+        f"Hi {display_name},\n\n"
+        f"{room} in {lodge} just opened up, and you're next on the waitlist. "
+        f"It's held for you until {until} (event time).\n\n"
+        f"Book it, or say no thanks so it goes to the next person:\n{public_url()}\n\n"
+        "If you already have a room somewhere else, you can move your booking there in one tap.\n"
+        "— The TregoCon Crew"
+    )
+    return subj, body
+
+
+def tpl_waitlist_ended(display_name: str, event_name: str, room: str, lodge: str) -> tuple:
+    subj = f"{event_name}: your hold on {room} ended"
+    body = (
+        f"Hi {display_name},\n\n"
+        f"The hold on {room} in {lodge} ran out, so it's gone to the next person and you're off the "
+        f"{lodge} waitlist. You can join it again any time at {public_url()}.\n"
+        "— The TregoCon Crew"
+    )
+    return subj, body
+
+
 def tpl_released(display_name: str, event_name: str, room: str, by_admin: bool) -> tuple:
     subj = f"{event_name} — room released"
     who = "An organizer released" if by_admin else "You released"
