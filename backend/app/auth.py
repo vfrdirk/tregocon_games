@@ -7,6 +7,7 @@ app.comms (Resend); if it isn't configured, messages are logged, not sent.
 import logging
 import os
 import secrets
+import unicodedata
 from datetime import datetime, timedelta
 
 import bcrypt
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from .db import get_db
 from .models import User, UserStatus, Session, Photo, Reservation, MealRSVP, GameSignup
+from .names import skeleton, has_hidden_characters
 from .comms import comms, tpl_welcome_pending, tpl_approved, tpl_reset, public_url
 from .security import client_ip, AUTH_PER_IP, LOGIN_FAILS_PER_EMAIL, ACCOUNT_EMAILS_PER_ADDRESS
 
@@ -56,15 +58,23 @@ def find_user_by_email(db: DBSession, email: str):
 
 def clean_display_name(db: DBSession, name: str, exclude_user_id: int = None) -> str:
     """Display names are what people see on rooms, games and photos, so they
-    must be unique (case-insensitive) to stop anyone posing as someone else."""
-    name = " ".join((name or "").split())
+    must be unique to stop anyone posing as someone else. "Unique" means they
+    must not even look alike: see names.skeleton()."""
+    name = unicodedata.normalize("NFC", " ".join((name or "").split()))
     if not 1 <= len(name) <= 40:
         raise HTTPException(status_code=422, detail="Display name must be 1-40 characters")
-    q = db.query(User).filter(func.lower(User.display_name) == name.lower())
+    if has_hidden_characters(name):
+        raise HTTPException(status_code=422, detail="Display name has hidden characters. Please type it again.")
+    if not skeleton(name):
+        raise HTTPException(status_code=422, detail="Display name needs at least one letter or number")
+    mine = skeleton(name)
+    q = db.query(User.id, User.display_name)
     if exclude_user_id:
         q = q.filter(User.id != exclude_user_id)
-    if q.first():
-        raise HTTPException(status_code=409, detail="That display name is taken. Try adding a last initial.")
+    for _, other in q.all():
+        if other and (other.lower() == name.lower() or skeleton(other) == mine):
+            raise HTTPException(status_code=409, detail="That display name is taken or looks too much like "
+                                                        "someone else's. Try adding a last initial.")
     return name
 
 
