@@ -181,6 +181,16 @@ button.ghost-danger { background:transparent; color:var(--ember); border-color:v
 .mealadmin { display:flex; flex-direction:column; gap:.3rem; margin:.6rem 0; padding:.6rem; border:1px solid var(--moss); border-radius:var(--r-ctl); }
 .mealadmin input { font-weight:700; }
 
+/* ---------- waitlist ---------- */
+.waitlist { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem .8rem;
+  margin:.3rem 0 .6rem; padding:.55rem .7rem; border:1px dashed var(--moss); border-radius:var(--r-ctl); font-size:.95rem; }
+.waitlist span { flex:1 1 220px; }
+.card.offer { border:2px solid var(--brass); }
+.card.offer h3 { margin-bottom:.3rem; }
+.callout { border:1px solid var(--moss); border-left:3px solid var(--brass); border-radius:var(--r-ctl); padding:.6rem .8rem; margin:.2rem 0 .8rem; }
+.waitrow { display:flex; justify-content:space-between; align-items:center; gap:.6rem; }
+.waitrow .linklike { padding:0; min-height:36px; }
+
 /* ---------- announcements ---------- */
 .ann { padding:.7rem 0; border-bottom:1px solid var(--moss); }
 .ann:last-child { border-bottom:0; }
@@ -263,12 +273,3 @@ a.button { display:inline-block; text-decoration:none; text-align:center; }
 .bgg-credit img { display:block; }
 .bgg-link { margin-left:.4rem; }
 
-/* ---------- waitlist ---------- */
-.waitlist { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem .8rem;
-  margin:.3rem 0 .6rem; padding:.55rem .7rem; border:1px dashed var(--moss); border-radius:var(--r-ctl); font-size:.95rem; }
-.waitlist span { flex:1 1 220px; }
-.card.offer { border:2px solid var(--brass); }
-.card.offer h3 { margin-bottom:.3rem; }
-.callout { border:1px solid var(--moss); border-left:3px solid var(--brass); border-radius:var(--r-ctl); padding:.6rem .8rem; margin:.2rem 0 .8rem; }
-.waitrow { display:flex; justify-content:space-between; align-items:center; gap:.6rem; }
-.waitrow .linklike { padding:0; min-height:36px; }
