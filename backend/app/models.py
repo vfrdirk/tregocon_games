@@ -306,3 +306,24 @@ class EmailSend(Base):
     id = Column(Integer, primary_key=True)
     at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
     kind = Column(String(20), nullable=False, default="account")
+
+
+class WaitlistEntry(Base):
+    """A member waiting for a private room in one lodge. When a room there
+    frees up it is offered to the first person waiting and held for them
+    (room_id + offer_expires_at) before anyone else can book it.
+    status: waiting | offered | booked | passed (declined or let the hold run out) | left"""
+    __tablename__ = "waitlist"
+    id = Column(Integer, primary_key=True)
+    event_id = Column(Integer, ForeignKey("events.id"), nullable=False)
+    lodge_id = Column(Integer, ForeignKey("lodges.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    status = Column(String(12), nullable=False, default="waiting")
+    joined_at = Column(DateTime, nullable=False, default=datetime.utcnow)  # place in line
+    room_id = Column(Integer, ForeignKey("rooms.id"), nullable=True)        # room being held for them
+    offered_at = Column(DateTime, nullable=True)
+    offer_expires_at = Column(DateTime, nullable=True)                     # UTC
+    user = relationship("User")
+    lodge = relationship("Lodge")
+    room = relationship("Room")
+    __table_args__ = (UniqueConstraint("event_id", "lodge_id", "user_id", name="uq_waitlist_lodge_user"),)

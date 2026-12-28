@@ -6,6 +6,7 @@ from .db import get_db, init_db, engine
 from .models import Event, MealOption
 from . import auth
 from . import lodging
+from . import waitlist
 from . import events
 from . import meals
 from . import games
@@ -35,6 +36,8 @@ if _origins:
 app.include_router(auth.router)
 app.include_router(lodging.router)
 app.include_router(lodging.admin_router)
+app.include_router(waitlist.router)
+app.include_router(waitlist.admin_router)
 app.include_router(events.router)
 app.include_router(events.admin_router)
 app.include_router(meals.router)
@@ -51,6 +54,7 @@ def on_startup():
     init_db()
     from .db import SessionLocal
     meals.start_headcount_scheduler(SessionLocal)
+    waitlist.start_waitlist_scheduler(SessionLocal)
 
 
 @app.get("/api/health")

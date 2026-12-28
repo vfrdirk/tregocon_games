@@ -45,6 +45,7 @@ export default function Admin() {
   const [dash, setDash] = useState(null);
   const [users, setUsers] = useState([]);
   const [uq, setUq] = useState('');
+  const [waitlists, setWaitlists] = useState([]);
   const [comms, setComms] = useState(null);
   const [cfg, setCfg] = useState({ name: '', resort_name: '', event_start: '', event_end: '', opens_at: '', closes_at: '', lodging_rate_per_night_cents: 5000, meal_price_per_service_cents: 0, payment_instructions: '', payment_due: '' });
 
@@ -107,6 +108,7 @@ export default function Admin() {
     try {
       const [b, d] = await Promise.all([api('/api/admin/reservations'), api('/api/lodging/availability')]);
       setBookings(b.reservations || []);
+      api('/api/admin/waitlist').then((w) => setWaitlists(w.lodges || [])).catch(() => setWaitlists([]));
       const flat = [];
       for (const lg of (d.lodges || [])) for (const r of lg.rooms) flat.push({ ...r, lodge: lg.name });
       setRooms(flat);
@@ -178,6 +180,10 @@ export default function Admin() {
   }, [tab]);
 
   const setStatus = async (id, status) => { try { await api(`/api/admin/users/${id}`, { method: 'POST', body: { status } }); await loadUsers(); } catch (e) { setErr(e.message); } };
+  const removeWaiting = async (e, lodge) => {
+    if (!window.confirm(`Take ${e.user} off the ${lodge} waitlist?${e.status === 'offered' ? ` The room held for them goes to the next person.` : ''}`)) return;
+    try { await api(`/api/admin/waitlist/${e.id}`, { method: 'DELETE' }); await loadBookings(); } catch (err) { setErr(err.message); }
+  };
   const changeAccess = (u, status) => {
     if (status === u.status) return;
     if ((status === 'admin' || u.status === 'admin') && !window.confirm(status === 'admin' ? `Make ${u.display_name} an organizer? They'll see everyone's contact details and can change bookings.` : `Remove organizer access from ${u.display_name}?`)) return;
@@ -337,6 +343,19 @@ export default function Admin() {
         <div className="card">
           <h3>Bookings ({bookings.length})</h3>
           <p className="muted">Move someone to another room or release their booking. They get an email either way.</p>
+          {waitlists.map((w) => (
+            <div key={w.lodge_id} className="callout">
+              <strong>{w.lodge} waitlist</strong>
+              {w.entries.map((e, i) => (
+                <div key={e.id} className="waitrow">
+                  <span>{i + 1}. {e.user}{e.status === 'offered' && e.room
+                    ? <span className="muted"> · {e.room} held until {new Date(e.held_until).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
+                    : <span className="muted"> · waiting since {new Date(e.joined_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>}</span>
+                  <button type="button" className="linklike small" onClick={() => removeWaiting(e, w.lodge)}>Remove</button>
+                </div>
+              ))}
+            </div>
+          ))}
           <p><a href="/api/admin/roster.csv">Download roster (CSV)</a> <span className="muted">· names, email, phone, rooms, nights and totals for the resort or check-in</span></p>
           {bookings.length === 0 && <p className="muted">No bookings yet.</p>}
           {bookings.length > 0 && (
