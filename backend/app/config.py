@@ -8,7 +8,7 @@ import os
 import re
 import uuid
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import FileResponse, StreamingResponse
@@ -248,7 +248,9 @@ def list_users(user: User = Depends(get_current_user), db: DBSession = Depends(g
         raise HTTPException(status_code=403, detail="Admin only")
     users = db.query(User).order_by(User.status, User.email).all()
     return {"users": [{"id": u.id, "email": u.email, "display_name": u.display_name, "phone": u.phone,
-                       "status": u.status.value} for u in users]}
+                       "status": u.status.value, "signed_in": u.last_login_at is not None,
+                       "approval_emailed_at": u.approval_emailed_at.isoformat() if u.approval_emailed_at else None}
+                      for u in users]}
 
 
 class UserMgmtIn(BaseModel):
@@ -273,7 +275,39 @@ def set_user_status(user_id: int, payload: UserMgmtIn, user: User = Depends(get_
     if was_pending and target.status != UserStatus.pending:
         ev = active_event(db)
         _notify_approved(target, ev.name if ev else "TregoCon")
+        db.commit()
     return {"status": "ok", "user_id": user_id, "new_status": target.status.value}
+
+
+RESEND_GAP_DAYS = 7  # don't email the same person again sooner than this
+
+
+def _never_signed_in(db):
+    """Members who were approved but have never logged in."""
+    return db.query(User).filter(User.status == UserStatus.approved, User.last_login_at.is_(None)).all()
+
+
+@router.post("/admin/resend-approval")
+def resend_approval(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    """Email every member who has never signed in their approval email again
+    (for people approved before approval emails were sent from the Users tab).
+    Skips anyone emailed in the last week, so a second click can't spam them."""
+    if user.status != UserStatus.admin:
+        raise HTTPException(status_code=403, detail="Admin only")
+    cutoff = datetime.utcnow() - timedelta(days=RESEND_GAP_DAYS)
+    targets = [u for u in _never_signed_in(db) if not u.approval_emailed_at or u.approval_emailed_at < cutoff]
+    if not targets:
+        return {"status": "ok", "sent": 0, "names": []}
+    if comms.email.enabled:
+        room = comms.quota.room("bulk")
+        if room < len(targets):
+            raise HTTPException(status_code=409, detail=(
+                f"That's {len(targets)} emails, but only {room} can go out right now without using the "
+                f"{comms.quota.reserve} kept for password resets and bookings. Try again tomorrow; nothing was sent."))
+    ev = active_event(db)
+    sent = [u.display_name for u in targets if _notify_approved(u, ev.name if ev else "TregoCon", kind="bulk")]
+    db.commit()
+    return {"status": "ok", "sent": len(sent), "names": sent, "email_enabled": comms.email.enabled}
 
 
 # ---------- announcements ----------

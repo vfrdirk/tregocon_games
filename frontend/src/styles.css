@@ -166,6 +166,8 @@ button.choose:disabled { background:transparent; color:var(--lichen); border-col
 /* ---------- admin ---------- */
 .booking { border-top:1px solid var(--moss); padding:.7rem 0; }
 .admin-search { margin:.2rem 0 .6rem; }
+.callout { border:1px solid var(--moss); border-left:3px solid var(--brass); border-radius:var(--r-ctl); padding:.6rem .8rem; margin:.2rem 0 .8rem; }
+.callout p { margin:0 0 .5rem; }
 .userrow { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.5rem 1rem; border-top:1px solid var(--moss); padding:.7rem 0; }
 .userrow .who { flex:1 1 260px; min-width:0; }
 .userrow .contact { display:flex; flex-wrap:wrap; gap:.1rem 1rem; margin-top:.15rem; overflow-wrap:anywhere; }

@@ -119,9 +119,14 @@ def _notify_register(user: User):
                      click=public_url())
 
 
-def _notify_approved(user: User, event_name: str):
+def _notify_approved(user: User, event_name: str, kind: str = "account") -> bool:
+    """Send the approval email; records when, so the resend button can skip
+    people emailed recently. The caller commits."""
     subj, body = tpl_approved(user.display_name, event_name)
-    comms.send_email(user.email, subj, body)
+    if comms.send_email(user.email, subj, body, kind=kind):
+        user.approval_emailed_at = datetime.utcnow()
+        return True
+    return False
 
 
 # ---------- schemas ----------
@@ -202,6 +207,7 @@ def login(payload: LoginIn, request: Request, response: Response, db: DBSession 
     LOGIN_FAILS_PER_EMAIL.reset(email_key)
     if user.status != UserStatus.approved and user.status != UserStatus.admin:
         raise HTTPException(status_code=403, detail="Account not yet approved")
+    user.last_login_at = datetime.utcnow()
     token = make_session(db, user)
     response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="lax",
                         max_age=SESSION_DAYS * 86400, secure=SECURE_COOKIE)
@@ -316,6 +322,7 @@ def approve(payload: ApproveIn, user: User = Depends(get_current_user), db: DBSe
     from .lodging import active_event
     ev = active_event(db)
     _notify_approved(target, ev.name if ev else "TregoCon")
+    db.commit()
     return {"status": "ok", "approved": target.email}
 
 

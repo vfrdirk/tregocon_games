@@ -45,6 +45,7 @@ export default function Admin() {
   const [dash, setDash] = useState(null);
   const [users, setUsers] = useState([]);
   const [uq, setUq] = useState('');
+  const [resendMsg, setResendMsg] = useState('');
   const [comms, setComms] = useState(null);
   const [cfg, setCfg] = useState({ name: '', resort_name: '', event_start: '', event_end: '', opens_at: '', closes_at: '', lodging_rate_per_night_cents: 5000, meal_price_per_service_cents: 0, payment_instructions: '', payment_due: '' });
 
@@ -178,6 +179,15 @@ export default function Admin() {
   }, [tab]);
 
   const setStatus = async (id, status) => { try { await api(`/api/admin/users/${id}`, { method: 'POST', body: { status } }); await loadUsers(); } catch (e) { setErr(e.message); } };
+  const resendApproval = async (count) => {
+    if (!window.confirm(`Email ${count === 1 ? 'this member' : `these ${count} members`} their approval with a link to log in? Anyone emailed in the last week is skipped.`)) return;
+    setResendMsg('');
+    try {
+      const r = await api('/api/admin/resend-approval', { method: 'POST' });
+      setResendMsg(r.sent ? `Sent to ${r.names.join(', ')}.` : 'Nobody to email: everyone was emailed in the last week.');
+      await loadUsers();
+    } catch (e) { setResendMsg(e.message); }
+  };
   const changeAccess = (u, status) => {
     if (status === u.status) return;
     if ((status === 'admin' || u.status === 'admin') && !window.confirm(status === 'admin' ? `Make ${u.display_name} an organizer? They'll see everyone's contact details and can change bookings.` : `Remove organizer access from ${u.display_name}?`)) return;
@@ -237,10 +247,12 @@ export default function Admin() {
         const waiting = shown.filter((u) => u.status === 'pending');
         const members = shown.filter((u) => u.status !== 'pending');
         const pendingAll = users.filter((u) => u.status === 'pending').length;
+        const neverIn = users.filter((u) => u.status === 'approved' && !u.signed_in);
         const row = (u) => (
           <div className="userrow" key={u.id}>
             <div className="who">
               <strong>{u.display_name}</strong>{u.status === 'admin' && <span className="badge" style={{ marginLeft: '.4rem' }}>organizer</span>}
+              {u.status === 'approved' && !u.signed_in && <span className="muted small" style={{ marginLeft: '.5rem' }}>never signed in</span>}
               <div className="contact small">
                 <a href={`mailto:${u.email}`}>{u.email}</a>
                 {u.phone && <a href={`tel:${u.phone}`}>{u.phone}</a>}
@@ -261,6 +273,14 @@ export default function Admin() {
           <div className="card">
             <h3>Users</h3>
             <p className="muted small">{users.length} accounts{pendingAll ? `, ${pendingAll} waiting for approval` : ''}</p>
+            {neverIn.length > 0 && (
+              <div className="callout">
+                <p><strong>{neverIn.length === 1 ? '1 member has' : `${neverIn.length} members have`} never signed in.</strong> People approved before approval emails were added never got one.</p>
+                <button className="small-btn" onClick={() => resendApproval(neverIn.length)}>Email them their approval</button>
+                {resendMsg && <p className="muted small" style={{ marginTop: '.5rem' }}>{resendMsg}</p>}
+              </div>
+            )}
+            {!neverIn.length && resendMsg && <p className="muted small">{resendMsg}</p>}
             <input className="admin-search" type="search" placeholder="Search name, email or phone" value={uq} onChange={(e) => setUq(e.target.value)} />
             {waiting.length > 0 && (<><h4>Waiting for approval</h4>{waiting.map(row)}</>)}
             {members.length > 0 && (<><h4>Members</h4>{members.map(row)}</>)}
