@@ -153,6 +153,8 @@ class User(Base):
     reset_token = Column(String)
     reset_token_expires = Column(DateTime)
     created_at = Column(DateTime, default=datetime.utcnow)
+    last_login_at = Column(DateTime, nullable=True)        # null = never signed in
+    approval_emailed_at = Column(DateTime, nullable=True)  # last "you're approved" email
 
 
 class Reservation(Base):

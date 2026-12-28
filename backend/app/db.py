@@ -37,7 +37,18 @@ _PG_COLUMNS = [
     ("rooms", "kind", "ALTER TABLE rooms ADD COLUMN kind VARCHAR NOT NULL DEFAULT 'private'"),
     ("reservations", "bunk_room_id", "ALTER TABLE reservations ADD COLUMN bunk_room_id INTEGER REFERENCES rooms(id)"),
     ("reservations", "bunk_companions", "ALTER TABLE reservations ADD COLUMN bunk_companions VARCHAR DEFAULT '[]'"),
+    ("users", "last_login_at", "ALTER TABLE users ADD COLUMN last_login_at TIMESTAMP"),
+    ("users", "approval_emailed_at", "ALTER TABLE users ADD COLUMN approval_emailed_at TIMESTAMP"),
 ]
+# Run once, right after the column is added: anyone with a session or any
+# activity has signed in at some point, even though logins weren't recorded.
+_PG_BACKFILL = {
+    ("users", "last_login_at"): (
+        "UPDATE users SET last_login_at = now() WHERE last_login_at IS NULL AND ("
+        " id IN (SELECT user_id FROM sessions) OR id IN (SELECT user_id FROM reservations)"
+        " OR id IN (SELECT user_id FROM meal_rsvps) OR id IN (SELECT user_id FROM game_signups)"
+        " OR id IN (SELECT uploaded_by FROM photos WHERE uploaded_by IS NOT NULL))"),
+}
 _PG_ENUM_VALUES = ("queen", "double_twin", "bunk", "pullout")
 
 
@@ -67,6 +78,8 @@ def upgrade_schema():
                     "SELECT 1 FROM information_schema.columns WHERE table_name = :t AND column_name = :c"),
                     {"t": table, "c": column}).first():
                 conn.execute(text(stmt))
+                if (table, column) in _PG_BACKFILL:
+                    conn.execute(text(_PG_BACKFILL[(table, column)]))
 
 
 def init_db():
