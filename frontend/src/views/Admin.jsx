@@ -366,6 +366,8 @@ export default function Admin() {
                   <option value="paid_other">Paid: other</option>
                 </select>
               </div>
+              {b.arrival && <div className="small"><span className="muted">Arriving:</span> {b.arrival}</div>}
+              {b.dietary_notes && <div className="small"><span className="muted">Diet notes:</span> {b.dietary_notes}</div>}
               {(b.companions.length > 0 || b.bunk_companions.length > 0) && (
                 <div className="muted">
                   {b.companions.length > 0 && `With: ${b.companions.join(', ')}`}
