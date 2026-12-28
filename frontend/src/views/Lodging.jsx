@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
+import { useOverlay } from '../useOverlay.js';
 
 // Phone-first booking: (1) nights + who's coming, (2) pick a room from lodges
 // ordered so the ones with open rooms come first (Black Bear first while it
@@ -91,6 +92,8 @@ export default function Lodging() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const busyRef = React.useRef(false);
+  busyRef.current = busy;
 
   // step 1
   const [nights, setNights] = useState([...NIGHTS]);
@@ -99,6 +102,7 @@ export default function Lodging() {
   // step 2/3
   const [fitOnly, setFitOnly] = useState(true);
   const [chosen, setChosen] = useState(null);
+  useOverlay(!!chosen, () => setChosen(null), () => !busyRef.current);
   const [maybe, setMaybe] = useState(false);
   const [bunkRoom, setBunkRoom] = useState('');
   const [openTaken, setOpenTaken] = useState({});

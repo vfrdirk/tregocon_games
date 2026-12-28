@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { api, SSE_BASE } from '../api.js';
+import { useOverlay } from '../useOverlay.js';
 
 export default function Photos({ user }) {
   const [photos, setPhotos] = useState([]);
@@ -118,6 +119,7 @@ export default function Photos({ user }) {
 }
 
 function Lightbox({ url, onClose }) {
+  useOverlay(true, onClose);
   const [scale, setScale] = useState(1);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const drag = useRef(null);

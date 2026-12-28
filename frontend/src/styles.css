@@ -153,7 +153,7 @@ button.choose:disabled { background:transparent; color:var(--lichen); border-col
 .pay-amount { font-family:var(--slab); font-weight:700; font-size:1.3rem; }
 .pay-instr { white-space:pre-wrap; margin-top:.3rem; }
 .sheet-backdrop { position:fixed; inset:0; z-index:50; background:rgba(5,10,8,.6); display:flex; align-items:flex-end; justify-content:center; }
-.sheet { width:100%; max-width:560px; max-height:88vh; overflow:auto; background:var(--spruce-2); border-top:3px solid var(--brass);
+.sheet { overscroll-behavior:contain; width:100%; max-width:560px; max-height:88vh; overflow:auto; background:var(--spruce-2); border-top:3px solid var(--brass);
   border-radius:18px 18px 0 0; padding:1.1rem 1rem calc(1rem + env(safe-area-inset-bottom)); box-shadow:0 -10px 30px rgba(0,0,0,.5);
   animation:sheet-up .18s ease-out; }
 @keyframes sheet-up { from { transform:translateY(24px); opacity:.6; } }
