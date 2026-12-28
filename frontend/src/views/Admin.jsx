@@ -419,6 +419,13 @@ export default function Admin() {
         <div className="card">
           <h3>Comms channels</h3>
           <p>Email ({comms.email_provider}): <strong>{comms.email_enabled ? `LIVE, from ${comms.email_from}` : 'disabled (no RESEND_API_KEY)'}</strong></p>
+          {comms.email_usage && (
+            <p className={comms.email_usage.day >= comms.email_usage.day_limit * 0.8 ? 'err' : 'muted'}>
+              Emails sent: {comms.email_usage.day} of {comms.email_usage.day_limit} in the last 24 hours,
+              {' '}{comms.email_usage.month} of {comms.email_usage.month_limit} in the last 30 days.
+              The last {comms.email_usage.reserve} each day are kept for password resets and booking emails.
+            </p>
+          )}
           <p>Discord announcements: <strong>{comms.discord_enabled ? 'LIVE' : 'disabled (no DISCORD_WEBHOOK_URL)'}</strong></p>
           <p>Discord cooks' headcounts: <strong>{comms.cooks_enabled ? 'LIVE' : 'disabled (no DISCORD_COOKS_WEBHOOK_URL)'}</strong></p>
         </div>

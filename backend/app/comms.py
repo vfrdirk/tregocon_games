@@ -129,6 +129,68 @@ class NtfyProvider:
             return r.status < 300
 
 
+class EmailQuota:
+    """Keeps sends under the email plan's limits (Resend free: 100 a day, 3,000 a
+    month). Every send is recorded in email_sends, so restarts don't forget.
+
+    The last EMAIL_RESERVE of each day's allowance is kept for account emails
+    (password resets, approvals, booking confirmations): bulk mail such as the
+    "registration is open" blast can't use it. The organizer gets a push at 80%
+    of the daily or monthly limit, and when a send is refused. Windows are
+    rolling (last 24 hours, last 30 days), which is never looser than the
+    provider's own reset times."""
+
+    def __init__(self):
+        self.day_limit = int(os.environ.get("EMAIL_DAILY_LIMIT", "100"))
+        self.month_limit = int(os.environ.get("EMAIL_MONTHLY_LIMIT", "3000"))
+        self.reserve = int(os.environ.get("EMAIL_RESERVE", "15"))
+        self.lock = threading.Lock()
+        self._last_refusal_push = None  # monotonic time of the last 'limit reached' push
+
+    def _db(self):
+        from .db import SessionLocal  # late import: comms is imported before the DB is up
+        return SessionLocal()
+
+    def usage(self, db=None) -> dict:
+        from datetime import datetime, timedelta
+        from .models import EmailSend
+        own = db is None
+        db = db or self._db()
+        try:
+            now = datetime.utcnow()
+            day = db.query(EmailSend).filter(EmailSend.at > now - timedelta(hours=24)).count()
+            month = db.query(EmailSend).filter(EmailSend.at > now - timedelta(days=30)).count()
+        finally:
+            if own:
+                db.close()
+        return {"day": day, "day_limit": self.day_limit, "month": month,
+                "month_limit": self.month_limit, "reserve": self.reserve}
+
+    def room(self, kind="account") -> int:
+        """How many more emails of this kind may go out right now."""
+        u = self.usage()
+        keep = self.reserve if kind == "bulk" else 0
+        return max(0, min(self.day_limit - keep - u["day"], self.month_limit - keep - u["month"]))
+
+    def take(self, kind="account"):
+        """Reserve one send. Returns (allowed, usage-after)."""
+        from .models import EmailSend
+        with self.lock:
+            db = self._db()
+            try:
+                u = self.usage(db)
+                keep = self.reserve if kind == "bulk" else 0
+                if u["day"] >= self.day_limit - keep or u["month"] >= self.month_limit - keep:
+                    return False, u
+                db.add(EmailSend(kind=kind))
+                db.commit()
+                u["day"] += 1
+                u["month"] += 1
+                return True, u
+            finally:
+                db.close()
+
+
 def _in_background(fn, *args):
     def run():
         try:
@@ -144,10 +206,47 @@ class Comms:
         self.discord = DiscordProvider()
         self.cooks = DiscordProvider("DISCORD_COOKS_WEBHOOK_URL")  # meal headcounts channel
         self.ntfy = NtfyProvider()  # organizer's phone
+        self.quota = EmailQuota()
 
-    def send_email(self, to, subject, body):
+    def send_email(self, to, subject, body, kind="account"):
+        """Queue one email. kind="bulk" for mail to many people at once; it may
+        not use the reserve kept for account emails. Returns True if queued."""
+        if not to:
+            return False
+        if self.email.enabled:
+            try:
+                ok, u = self.quota.take(kind)
+            except Exception as e:  # quota bookkeeping must never stop a password reset
+                logger.error("[email] quota check failed (%s); sending anyway", e)
+                ok, u = True, None
+            if not ok:
+                logger.warning("[email] quota reached (%s/%s today, %s/%s in 30 days): not sending %s to %s",
+                               u["day"], u["day_limit"], u["month"], u["month_limit"], kind, to)
+                now = time.monotonic()
+                last = self.quota._last_refusal_push
+                if last is None or now - last > 3600:
+                    self.quota._last_refusal_push = now
+                    self.push_admin("TregoCon: email limit reached",
+                                    f"Emails are being held back: {u['day']} of {u['day_limit']} used in the "
+                                    f"last 24 hours, {u['month']} of {u['month_limit']} in 30 days.",
+                                    priority="high", tags="warning")
+                return False
+            if u:
+                self._warn_near_limit(u)
         _in_background(self.email.send, to, subject, body)
         return self.email.enabled
+
+    def _warn_near_limit(self, u):
+        # Fire exactly when a count crosses 80%, so it can't repeat (even after a restart).
+        if u["day"] == int(u["day_limit"] * 0.8):
+            self.push_admin("TregoCon: 80% of today's emails used",
+                            f"{u['day']} of {u['day_limit']} emails sent in the last 24 hours. "
+                            f"The last {u['reserve']} are kept for password resets and booking emails.",
+                            tags="warning")
+        if u["month"] == int(u["month_limit"] * 0.8):
+            self.push_admin("TregoCon: 80% of this month's emails used",
+                            f"{u['month']} of {u['month_limit']} emails sent in the last 30 days.",
+                            tags="warning")
 
     def post_discord(self, content):
         _in_background(self.discord.send, content)
