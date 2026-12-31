@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session as DBSession
 
 from .db import get_db
 from .models import (
-    Event, User, UserStatus, Announcement, Photo, GameSession, Reservation,
+    Event, User, UserStatus, Announcement, Photo, GameSession, Reservation, MealOption,
 )
 from .auth import get_current_user, _notify_approved
 from .security import client_ip, UPLOADS_PER_IP
@@ -93,6 +93,9 @@ def set_event_config(payload: EventConfigIn, user: User = Depends(get_current_us
         ev.lodging_rate_per_night = payload.lodging_rate_per_night_cents
     if payload.meal_price_per_service_cents is not None:
         ev.meal_price_per_service = payload.meal_price_per_service_cents
+        # Each meal carries its own price, and that's what members are charged.
+        for m in db.query(MealOption).filter(MealOption.event_id == ev.id).all():
+            m.price = payload.meal_price_per_service_cents
     if payload.payment_instructions is not None:
         ev.payment_instructions = payload.payment_instructions.strip()[:500] or None
     if payload.payment_due is not None:
