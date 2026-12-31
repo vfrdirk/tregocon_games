@@ -98,10 +98,14 @@ def create_next_event(payload: CreateNextIn, user: User = Depends(get_current_us
         # No source event yet — build the first event from the Edgewood template
         from .seed import build_lodges, MEAL_SERVICES
         build_lodges(db, ev)
-        meal_src = [type("M", (), {"service": s})() for s in MEAL_SERVICES]
-    # Copy meal-option SERVICES forward (no RSVPs)
+        meal_src = [MealOption(service=s) for s in MEAL_SERVICES]
+    # Copy meal-option SERVICES forward (no RSVPs). An extra keeps its name, since
+    # that is all that says what it is; standard meals go back to their defaults.
     for m in meal_src:
-        db.add(MealOption(event_id=ev.id, service=m.service, price=payload.meal_price_per_service_cents))
+        db.add(MealOption(event_id=ev.id, service=m.service, after_service=m.after_service,
+                          label=m.label if m.after_service else None,
+                          adults_only=bool(m.adults_only),
+                          price=payload.meal_price_per_service_cents))
     db.commit()
     return {"status": "ok", "event_id": ev.id, "year": ev.year,
             "message": f"Created {ev.name}" + (f" by copying {src.year}'s template." if src else " from the Edgewood lodge template.")}

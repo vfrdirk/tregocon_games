@@ -73,7 +73,8 @@ class RoomKind(str, enum.Enum):
     bunk = "bunk"        # shared overflow, booked by the spot
 
 
-# The 5 fixed meal services for the standard Thu PM -> Sun AM event.
+# The 5 standard meal services for the Thu PM -> Sun AM event. Organizers can
+# add extras (a Bloody Mary bar, say) in Admin; those set MealOption.after_service.
 MEAL_SERVICES = [
     "thu_dinner",
     "fri_breakfast",
@@ -189,7 +190,11 @@ class MealOption(Base):
     __tablename__ = "meal_options"
     id = Column(Integer, primary_key=True)
     event_id = Column(Integer, ForeignKey("events.id"), nullable=False)
-    service = Column(String, nullable=False)  # one of MEAL_SERVICES
+    service = Column(String, nullable=False)  # one of MEAL_SERVICES, or a slug for an extra
+    # Extras only: the standard meal this one is listed right after. Null = standard meal.
+    after_service = Column(String, nullable=True)
+    # 21+ only: each person has to be confirmed as 21 or older when they're signed up
+    adults_only = Column(Boolean, default=False, server_default="false", nullable=False)
     label = Column(String, nullable=True)  # editable display name (e.g. "Thursday Potluck")
     price = Column(Integer, default=0)  # cents
     # Volunteers bringing dishes: JSON list of {name, dish}

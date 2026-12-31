@@ -8,6 +8,7 @@ to reconcile cash/Venmo offline.
 import json
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -37,10 +38,21 @@ def meal_label(m: MealOption) -> str:
     return m.label or m.service.replace("_", " ").title()
 
 
+def cook_label(m: MealOption) -> str:
+    """The meal's name for the cooks, marked when it's 21+."""
+    label = meal_label(m)
+    return f"{label} (21+)" if m.adults_only and "21+" not in label else label
+
+
+def meal_order(m: MealOption):
+    """Standard meals in weekend order, each followed by its extras, oldest first."""
+    anchor = m.after_service or m.service
+    index = MEAL_SERVICES.index(anchor) if anchor in MEAL_SERVICES else len(MEAL_SERVICES)
+    return (index, 1 if m.after_service else 0, m.id)
+
+
 def sorted_meals(db: DBSession, ev: Event):
-    svc_index = {s: i for i, s in enumerate(MEAL_SERVICES)}
-    return sorted(db.query(MealOption).filter(MealOption.event_id == ev.id).all(),
-                  key=lambda m: svc_index.get(m.service, 99))
+    return sorted(db.query(MealOption).filter(MealOption.event_id == ev.id).all(), key=meal_order)
 
 router = APIRouter(prefix="/api/meals", tags=["meals"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin-meals"])
@@ -57,7 +69,8 @@ def meal_list(user: User = Depends(get_current_user), db: DBSession = Depends(ge
         rows = db.query(MealRSVP).filter(MealRSVP.meal_option_id == m.id).all()
         cnt = sum(eaters(r) for r in rows)
         out.append({"id": m.id, "service": m.service,
-                     "label": meal_label(m),
+                     "label": meal_label(m), "extra": bool(m.after_service),
+                     "adults_only": bool(m.adults_only),
                      "price_cents": m.price, "headcount": cnt,
                      "volunteers": json.loads(m.volunteers or "[]")})
     return {"event": {"year": ev.year, "meal_price_per_service_cents": ev.meal_price_per_service}, "services": out}
@@ -72,6 +85,8 @@ def edit_meal(meal_id: int, payload: dict, user: User = Depends(get_current_user
         raise HTTPException(status_code=404, detail="Meal not found")
     if "label" in payload:
         m.label = (payload["label"] or "").strip() or None
+    if "adults_only" in payload and m.after_service:
+        m.adults_only = bool(payload["adults_only"])
     if "volunteers" in payload and isinstance(payload["volunteers"], list):
         # sanitize: list of {name, dish}
         clean = [{"name": str(v.get("name", "")), "dish": str(v.get("dish", ""))}
@@ -79,6 +94,56 @@ def edit_meal(meal_id: int, payload: dict, user: User = Depends(get_current_user
         m.volunteers = json.dumps(clean)
     db.commit()
     return {"status": "ok", "id": m.id, "label": m.label, "volunteers": json.loads(m.volunteers or "[]")}
+
+
+class MealIn(BaseModel):
+    label: str
+    after_service: str  # the standard meal to list it after
+    adults_only: bool = False
+
+
+@admin_router.post("/meal")
+def add_meal(payload: MealIn, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    """Add an extra to sign up for alongside the standard meals."""
+    if user.status != UserStatus.admin:
+        raise HTTPException(status_code=403, detail="Admin only")
+    ev = active_event(db)
+    if not ev:
+        raise HTTPException(status_code=404, detail="No active event")
+    label = " ".join(payload.label.split())[:60]
+    if not label:
+        raise HTTPException(status_code=422, detail="Give the meal a name")
+    meals = sorted_meals(db, ev)
+    if any(meal_label(m).lower() == label.lower() for m in meals):
+        raise HTTPException(status_code=409, detail=f"There's already a meal called {label}")
+    anchor = next((m for m in meals if m.service == payload.after_service and not m.after_service), None)
+    if not anchor:
+        raise HTTPException(status_code=422, detail="Pick which meal it goes with")
+    base = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_") or "extra"
+    taken = {m.service for m in meals} | set(MEAL_SERVICES)
+    service, n = base, 2
+    while service in taken:
+        service, n = f"{base}_{n}", n + 1
+    m = MealOption(event_id=ev.id, service=service, label=label, after_service=anchor.service,
+                   adults_only=payload.adults_only, price=anchor.price)
+    db.add(m)
+    db.commit()
+    return {"status": "ok", "id": m.id, "service": m.service, "label": m.label}
+
+
+@admin_router.delete("/meal/{meal_id}")
+def remove_meal(meal_id: int, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    """Remove an added meal and its sign-ups. The standard meals stay."""
+    if user.status != UserStatus.admin:
+        raise HTTPException(status_code=403, detail="Admin only")
+    m = db.query(MealOption).filter(MealOption.id == meal_id).first()
+    if not m:
+        raise HTTPException(status_code=404, detail="Meal not found")
+    if not m.after_service:
+        raise HTTPException(status_code=409, detail="Only meals you added can be removed")
+    db.delete(m)  # sign-ups go with it
+    db.commit()
+    return {"status": "ok"}
 
 
 # ---------- user RSVP: who in your party eats which meal ----------
@@ -114,6 +179,7 @@ def my_meals(user: User = Depends(get_current_user), db: DBSession = Depends(get
 class MealChoice(BaseModel):
     self: bool = True
     names: list[str] = []
+    confirmed_21: bool = False  # the people being added to a 21+ meal are 21 or older
 
 
 class MineIn(BaseModel):
@@ -127,12 +193,24 @@ def set_my_meals(payload: MineIn, user: User = Depends(get_current_user), db: DB
     ev = active_event(db)
     if not ev:
         raise HTTPException(status_code=404, detail="No active event")
-    by_service = {m.service: m.id for m in db.query(MealOption).filter(MealOption.event_id == ev.id).all()}
+    by_service = {m.service: m for m in db.query(MealOption).filter(MealOption.event_id == ev.id).all()}
     for svc in payload.meals:
         if svc not in by_service:
             raise HTTPException(status_code=422, detail=f"Unknown meal: {svc}")
     existing = db.query(MealRSVP).join(MealOption).filter(
         MealRSVP.user_id == user.id, MealOption.event_id == ev.id).all()
+    before = {r.meal_option_id: r for r in existing}
+    for svc, choice in payload.meals.items():
+        m = by_service[svc]
+        if not m.adults_only or choice.confirmed_21:
+            continue
+        r = before.get(m.id)
+        had_self = bool(r) and r.include_self is not False
+        had = set(json.loads(r.companions or "[]") or []) if r else set()
+        added = {" ".join((n or "").split())[:60] for n in choice.names} - had - {""}
+        if added or (choice.self and not had_self):
+            raise HTTPException(status_code=422, detail=f"{meal_label(m)} is 21+ only. Refresh the page, then "
+                                                        "confirm each person you add is 21 or older.")
     for r in existing:
         db.delete(r)
     db.flush()
@@ -145,7 +223,7 @@ def set_my_meals(payload: MineIn, user: User = Depends(get_current_user), db: DB
         names = names[:12]
         if not choice.self and not names:
             continue  # nobody from this household eats it
-        db.add(MealRSVP(meal_option_id=by_service[svc], user_id=user.id,
+        db.add(MealRSVP(meal_option_id=by_service[svc].id, user_id=user.id,
                         include_self=bool(choice.self), companions=json.dumps(names)))
     db.commit()
     return my_meals(user, db)
@@ -228,9 +306,7 @@ def meals_summary(user: User = Depends(get_current_user), db: DBSession = Depend
     ev = active_event(db)
     if not ev:
         return {"event": None}
-    opts = db.query(MealOption).filter(MealOption.event_id == ev.id).all()
-    svc_index = {s: i for i, s in enumerate(MEAL_SERVICES)}
-    opts = sorted(opts, key=lambda m: svc_index.get(m.service, 99))
+    opts = sorted_meals(db, ev)
     out = []
     total_owed = 0
     for m in opts:
@@ -256,7 +332,7 @@ def headcount_text(db: DBSession, ev: Event) -> str:
         rows = db.query(MealRSVP).filter(MealRSVP.meal_option_id == m.id).all()
         n = sum(eaters(r) for r in rows)
         vols = [v.get("dish") or v.get("name") for v in json.loads(m.volunteers or "[]") if v.get("dish") or v.get("name")]
-        lines.append(f"\u2022 {meal_label(m)}: **{n}**" + (f" (bringing: {', '.join(vols)})" if vols else ""))
+        lines.append(f"\u2022 {cook_label(m)}: **{n}**" + (f" (bringing: {', '.join(vols)})" if vols else ""))
     notes = [(r.user.display_name, r.dietary_notes) for r in
              db.query(Reservation).filter(Reservation.event_id == ev.id, Reservation.dietary_notes.isnot(None)).all()
              if (r.dietary_notes or "").strip()]
@@ -309,7 +385,7 @@ def admin_meal_eaters(user: User = Depends(get_current_user), db: DBSession = De
             if r.include_self is not False:
                 people.append(r.user.display_name)
             people += [f"{c} ({r.user.display_name})" for c in json.loads(r.companions or "[]") or []]
-        out.append({"service": m.service, "label": meal_label(m), "headcount": len(people), "people": sorted(people)})
+        out.append({"service": m.service, "label": cook_label(m), "headcount": len(people), "people": sorted(people)})
     return {"meals": out}
 
 

@@ -34,12 +34,17 @@ export default function Meals() {
       setList(l); setLedger(lg);
     } catch (e) { setErr(e.message); await load(); } finally { setSaving(false); }
   };
-  const toggle = (svc, who) => {
+  const toggle = (s, who) => {
+    const svc = s.service;
     const c = choice(svc);
+    const adding = who === null ? !c.self : !c.names.includes(who);
+    if (s.adults_only && adding) {
+      if (!window.confirm(who === null ? `${s.label} is 21+ only. Are you 21 or older?` : `${s.label} is 21+ only. Is ${who} 21 or older?`)) return;
+    }
     const next = who === null
       ? { ...c, self: !c.self }
       : { ...c, names: c.names.includes(who) ? c.names.filter((n) => n !== who) : [...c.names, who] };
-    save({ ...my.meals, [svc]: next });
+    save({ ...my.meals, [svc]: s.adults_only && adding ? { ...next, confirmed_21: true } : next });
   };
   const everyone = (svc, on) => save({ ...my.meals, [svc]: on ? { self: true, names: [...people] } : { self: false, names: [] } });
   const addGuest = (e) => {
@@ -65,10 +70,11 @@ export default function Meals() {
           <div key={s.id} className="card meal">
             <div className="meal-head">
               <div>
-                <div className="room-name">{s.label}</div>
+                <div className="room-name">{s.label}{s.adults_only && !s.label.includes('21+') && <span className="badge">21+</span>}</div>
                 <div className="muted small">{s.headcount} eating{mineCount ? ` · ${mineCount} from you` : ''}</div>
+                {s.adults_only && <div className="muted small">Add each person who's 21 or older.</div>}
               </div>
-              {people.length > 0 && (
+              {people.length > 0 && !s.adults_only && (
                 <button type="button" className="secondary small-btn" disabled={saving} onClick={() => everyone(s.service, !all)}>
                   {all ? 'None of us' : 'All of us'}
                 </button>
@@ -76,10 +82,10 @@ export default function Meals() {
             </div>
             <div className="chips" role="group" aria-label={`Who's eating ${s.label}`}>
               <button type="button" className={'chip' + (c.self ? ' on' : '')} aria-pressed={c.self} disabled={saving}
-                onClick={() => toggle(s.service, null)}>{my.you || 'You'}</button>
+                onClick={() => toggle(s, null)}>{my.you || 'You'}</button>
               {people.map((p) => (
                 <button key={p} type="button" className={'chip' + (c.names.includes(p) ? ' on' : '')} aria-pressed={c.names.includes(p)}
-                  disabled={saving} onClick={() => toggle(s.service, p)}>{p}</button>
+                  disabled={saving} onClick={() => toggle(s, p)}>{p}</button>
               ))}
             </div>
             {s.volunteers && s.volunteers.length > 0 && (
