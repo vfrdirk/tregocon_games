@@ -162,6 +162,7 @@ button.choose:disabled { background:transparent; color:var(--lichen); border-col
 /* ---------- meals ---------- */
 .meal-head { display:flex; justify-content:space-between; align-items:flex-start; gap:.6rem; margin-bottom:.4rem; }
 .meal .room-name { font-size:1.2rem; }
+.meal .badge { margin-left:.5rem; font-family:var(--sans); vertical-align:middle; }
 
 /* ---------- admin ---------- */
 .booking { border-top:1px solid var(--moss); padding:.7rem 0; }
@@ -182,6 +183,8 @@ button.ghost-danger { background:transparent; color:var(--ember); border-color:v
 .roomedit input { flex:1 1 160px; } .roomedit select { width:auto; }
 .mealadmin { display:flex; flex-direction:column; gap:.3rem; margin:.6rem 0; padding:.6rem; border:1px solid var(--moss); border-radius:var(--r-ctl); }
 .mealadmin input { font-weight:700; }
+.mealadmin .check { display:flex; align-items:center; gap:.5rem; }
+.mealadmin .check input { flex-shrink:0; }
 
 /* ---------- waitlist ---------- */
 .waitlist { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem .8rem;

@@ -75,6 +75,7 @@ export default function Admin() {
   const [roomEdits, setRoomEdits] = useState({});
   const [meals, setMeals] = useState([]);
   const [mealEdits, setMealEdits] = useState({});
+  const [newMeal, setNewMeal] = useState({ label: '', after_service: '', adults_only: false });
   const [msg, setMsg] = useState('');
   const [bookings, setBookings] = useState([]);
   const [moveTo, setMoveTo] = useState({});
@@ -153,11 +154,28 @@ export default function Admin() {
       for (const m of (r.services || [])) {
         init[m.id] = {
           label: m.label || '',
+          adults_only: !!m.adults_only,
           volunteers: (m.volunteers || []).map((v) => `${v.name}: ${v.dish}`).join('\n'),
         };
       }
       setMealEdits(init);
     } catch (e) { setErr(e.message); }
+  };
+  const addMeal = async (e) => {
+    e.preventDefault();
+    setErr(''); setMsg('');
+    try {
+      const r = await api('/api/admin/meal', { method: 'POST', body: newMeal });
+      setMsg(`Added "${r.label}"`);
+      setNewMeal({ label: '', after_service: '', adults_only: false });
+      await loadMeals();
+    } catch (er) { setErr(er.message); }
+  };
+  const removeMeal = async (m) => {
+    if (!window.confirm(`Remove ${m.label}?${m.headcount ? ` ${m.headcount} signed up, and their sign-ups for it will be deleted.` : ''}`)) return;
+    setErr(''); setMsg('');
+    try { await api(`/api/admin/meal/${m.id}`, { method: 'DELETE' }); setMsg(`Removed "${m.label}"`); await loadMeals(); }
+    catch (er) { setErr(er.message); }
   };
   const saveMeal = async (id) => {
     try {
@@ -167,8 +185,10 @@ export default function Admin() {
         if (i === -1) return { name: line.trim(), dish: '' };
         return { name: line.slice(0, i).trim(), dish: line.slice(i + 1).trim() };
       }).filter((v) => v.name || v.dish);
-      await api(`/api/admin/meal/${id}`, { method: 'PATCH', body: { label: e.label, volunteers } });
-      setMsg(`Saved "${e.label || 'meal'}"`);
+      await api(`/api/admin/meal/${id}`, { method: 'PATCH', body: { label: e.label, volunteers, adults_only: e.adults_only } });
+      const was = meals.find((m) => m.id === id);
+      const check = e.adults_only && was && !was.adults_only && was.headcount > 0;
+      setMsg(`Saved "${e.label || 'meal'}"${check ? `. ${was.headcount} already signed up without being asked their age, so check the list on the meals tab.` : ''}`);
       await loadMeals();
     } catch (er) { setErr(er.message); }
   };
@@ -322,9 +342,26 @@ export default function Admin() {
             <div key={m.id} className="mealadmin">
               <input value={mealEdits[m.id]?.label || ''} placeholder={m.service} onChange={(e) => setMealEdits({ ...mealEdits, [m.id]: { ...mealEdits[m.id], label: e.target.value } })} />
               <textarea rows={3} value={mealEdits[m.id]?.volunteers || ''} placeholder={"One per line: Name: dish"} onChange={(e) => setMealEdits({ ...mealEdits, [m.id]: { ...mealEdits[m.id], volunteers: e.target.value } })} />
+              {m.extra && <label className="check"><input type="checkbox" checked={!!mealEdits[m.id]?.adults_only} onChange={(e) => setMealEdits({ ...mealEdits, [m.id]: { ...mealEdits[m.id], adults_only: e.target.checked } })} /> 21+ only</label>}
               <button onClick={() => saveMeal(m.id)}>Save</button>
+              {m.extra && <button type="button" className="ghost-danger" onClick={() => removeMeal(m)}>Remove</button>}
             </div>
           ))}
+          {meals.length > 0 && (
+            <form className="mealadmin" onSubmit={addMeal}>
+              <h4>Add a meal or extra</h4>
+              <p className="muted small">Members sign up for it on the Meals page, and it's counted for the cooks like any other meal. Put the day in the name.</p>
+              <label>Name<input value={newMeal.label} maxLength={60} placeholder="e.g. Friday Bloody Mary Bar" onChange={(e) => setNewMeal({ ...newMeal, label: e.target.value })} /></label>
+              <label>List it after
+                <select value={newMeal.after_service} onChange={(e) => setNewMeal({ ...newMeal, after_service: e.target.value })}>
+                  <option value="">Pick a meal…</option>
+                  {meals.filter((m) => !m.extra).map((m) => <option key={m.id} value={m.service}>{m.label}</option>)}
+                </select>
+              </label>
+              <label className="check"><input type="checkbox" checked={newMeal.adults_only} onChange={(e) => setNewMeal({ ...newMeal, adults_only: e.target.checked })} /> 21+ only (members confirm each person's age)</label>
+              <button type="submit" disabled={!newMeal.label.trim() || !newMeal.after_service}>Add meal</button>
+            </form>
+          )}
         </div>
       )}
 

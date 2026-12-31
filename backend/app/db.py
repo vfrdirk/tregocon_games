@@ -29,6 +29,8 @@ def get_db():
 # no locks at all; when an ALTER is needed it gives up after lock_timeout
 # instead of queueing every other query behind it.
 _PG_COLUMNS = [
+    ("meal_options", "after_service", "ALTER TABLE meal_options ADD COLUMN after_service VARCHAR"),
+    ("meal_options", "adults_only", "ALTER TABLE meal_options ADD COLUMN adults_only BOOLEAN NOT NULL DEFAULT FALSE"),
     ("reservations", "dietary_notes", "ALTER TABLE reservations ADD COLUMN dietary_notes VARCHAR"),
     ("reservations", "arrival", "ALTER TABLE reservations ADD COLUMN arrival VARCHAR"),
     ("events", "payment_instructions", "ALTER TABLE events ADD COLUMN payment_instructions VARCHAR"),
