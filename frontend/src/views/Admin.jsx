@@ -40,6 +40,42 @@ function GameList() {
   );
 }
 
+// One meal's settings: name, description, hosts, and 21+ for extras.
+function MealEditor({ meal, edit, people, note, onChange, onSave, onRemove }) {
+  const key = (h) => `${h.user_id}|${h.companion || ''}`;
+  const picked = new Set(edit.hosts.map(key));
+  const open = people.filter((p) => !picked.has(key(p)));
+  const members = open.filter((p) => !p.companion);
+  const guests = open.filter((p) => p.companion);
+  const add = (k) => { const p = people.find((x) => key(x) === k); if (p) onChange({ hosts: [...edit.hosts, p] }); };
+  return (
+    <form className="mealadmin" onSubmit={(e) => { e.preventDefault(); onSave(); }}>
+      <label>Name<input value={edit.label} placeholder={meal.service} onChange={(e) => onChange({ label: e.target.value })} /></label>
+      <label>Description or recipe link
+        <textarea rows={3} maxLength={1000} value={edit.description} placeholder="What's being served, or paste a link to the recipe" onChange={(e) => onChange({ description: e.target.value })} />
+      </label>
+      <label>Hosts
+        <select value="" disabled={edit.hosts.length >= 8} onChange={(e) => add(e.target.value)}>
+          <option value="">{edit.hosts.length >= 8 ? 'Up to 8 hosts' : 'Add a host…'}</option>
+          {members.length > 0 && <optgroup label="Members">{members.map((p) => <option key={key(p)} value={key(p)}>{p.name}</option>)}</optgroup>}
+          {guests.length > 0 && <optgroup label="In members' bookings">{guests.map((p) => <option key={key(p)} value={key(p)}>{p.name} (with {p.with})</option>)}</optgroup>}
+        </select>
+      </label>
+      {edit.hosts.length > 0 && (
+        <div className="chips">
+          {edit.hosts.map((h) => <button key={key(h)} type="button" className="chip" aria-label={`Remove ${h.name} as a host`} onClick={() => onChange({ hosts: edit.hosts.filter((x) => key(x) !== key(h)) })}>{h.name} ✕</button>)}
+        </div>
+      )}
+      {meal.extra && <label className="check"><input type="checkbox" checked={edit.adults_only} onChange={(e) => onChange({ adults_only: e.target.checked })} /> 21+ only</label>}
+      <div className="btnrow">
+        <button type="submit">Save</button>
+        {meal.extra && <button type="button" className="ghost-danger" onClick={onRemove}>Remove</button>}
+      </div>
+      {note && <p className={note.bad ? 'err' : 'ok'} role="status">{note.text}</p>}
+    </form>
+  );
+}
+
 export default function Admin() {
   const [tab, setTab] = useState('dashboard');
   const [dash, setDash] = useState(null);
@@ -48,7 +84,7 @@ export default function Admin() {
   const [uq, setUq] = useState('');
   const [resendMsg, setResendMsg] = useState('');
   const [comms, setComms] = useState(null);
-  const [cfg, setCfg] = useState({ name: '', resort_name: '', event_start: '', event_end: '', opens_at: '', closes_at: '', lodging_rate_per_night_cents: 5000, meal_price_per_service_cents: 0, payment_instructions: '', payment_due: '' });
+  const [cfg, setCfg] = useState({ name: '', resort_name: '', event_start: '', event_end: '', opens_at: '', closes_at: '', lodging_rate_per_night_cents: 5000, payment_instructions: '', payment_due: '' });
 
   const loadCfg = async () => {
     try {
@@ -63,7 +99,6 @@ export default function Admin() {
           opens_at: e.opens_at ? e.opens_at.slice(0, 16) : '',
           closes_at: e.closes_at ? e.closes_at.slice(0, 16) : '',
           lodging_rate_per_night_cents: e.lodging_rate_per_night_cents ?? 5000,
-          meal_price_per_service_cents: e.meal_price_per_service_cents ?? 0,
           payment_instructions: e.payment_instructions || '',
           payment_due: e.payment_due || '',
         });
@@ -75,6 +110,9 @@ export default function Admin() {
   const [roomEdits, setRoomEdits] = useState({});
   const [meals, setMeals] = useState([]);
   const [mealEdits, setMealEdits] = useState({});
+  const [mealNote, setMealNote] = useState(null); // { id, text, bad }, shown on the meal it's about
+  const [hostChoices, setHostChoices] = useState([]);
+  const [mealPrice, setMealPrice] = useState('');
   const [newMeal, setNewMeal] = useState({ label: '', after_service: '', adults_only: false });
   const [msg, setMsg] = useState('');
   const [bookings, setBookings] = useState([]);
@@ -146,51 +184,52 @@ export default function Admin() {
     } catch (e) { setErr(e.message); }
   };
 
-  const loadMeals = async () => {
+  // Reload the meals. With keep, unsaved edits stay, except on the meal just saved.
+  const loadMeals = async (keep = false, savedId = null) => {
     try {
       const r = await api('/api/meals');
       setMeals(r.services || []);
-      const init = {};
-      for (const m of (r.services || [])) {
-        init[m.id] = {
-          label: m.label || '',
-          adults_only: !!m.adults_only,
-          volunteers: (m.volunteers || []).map((v) => `${v.name}: ${v.dish}`).join('\n'),
-        };
-      }
-      setMealEdits(init);
+      setMealEdits((prev) => Object.fromEntries((r.services || []).map((m) => [m.id,
+        keep && m.id !== savedId && prev[m.id] ? prev[m.id]
+          : { label: m.label || '', adults_only: !!m.adults_only, description: m.description || '', hosts: m.hosts || [] }])));
+      if (!keep) setMealPrice(((r.event?.meal_price_per_service_cents || 0) / 100).toFixed(2));
     } catch (e) { setErr(e.message); }
+  };
+  const loadHostChoices = async () => { try { setHostChoices((await api('/api/admin/meals/host-choices')).people); } catch (e) { setErr(e.message); } };
+  const saveMealPrice = async (e) => {
+    e.preventDefault();
+    const price_cents = Math.round(parseFloat(mealPrice) * 100);
+    if (!(price_cents >= 0)) { setMealNote({ id: 'price', bad: true, text: 'Enter a price, or 0 for no charge.' }); return; }
+    try {
+      await api('/api/admin/meal-price', { method: 'POST', body: { price_cents } });
+      setMealPrice((price_cents / 100).toFixed(2));
+      setMealNote({ id: 'price', text: 'Saved. It applies to every meal.' });
+    } catch (er) { setMealNote({ id: 'price', bad: true, text: er.message }); }
   };
   const addMeal = async (e) => {
     e.preventDefault();
-    setErr(''); setMsg('');
     try {
       const r = await api('/api/admin/meal', { method: 'POST', body: newMeal });
-      setMsg(`Added "${r.label}"`);
+      setMealNote({ id: 'new', text: `Added "${r.label}". You can fill in its description and hosts above.` });
       setNewMeal({ label: '', after_service: '', adults_only: false });
-      await loadMeals();
-    } catch (er) { setErr(er.message); }
+      await Promise.all([loadMeals(true), loadEaters()]);
+    } catch (er) { setMealNote({ id: 'new', bad: true, text: er.message }); }
   };
   const removeMeal = async (m) => {
     if (!window.confirm(`Remove ${m.label}?${m.headcount ? ` ${m.headcount} signed up, and their sign-ups for it will be deleted.` : ''}`)) return;
-    setErr(''); setMsg('');
-    try { await api(`/api/admin/meal/${m.id}`, { method: 'DELETE' }); setMsg(`Removed "${m.label}"`); await loadMeals(); }
-    catch (er) { setErr(er.message); }
+    try { await api(`/api/admin/meal/${m.id}`, { method: 'DELETE' }); setMealNote({ id: 'new', text: `Removed "${m.label}"` }); await Promise.all([loadMeals(true), loadEaters()]); }
+    catch (er) { setMealNote({ id: m.id, bad: true, text: er.message }); }
   };
   const saveMeal = async (id) => {
     try {
       const e = mealEdits[id];
-      const volunteers = e.volunteers.split('\n').map((line) => {
-        const i = line.indexOf(':');
-        if (i === -1) return { name: line.trim(), dish: '' };
-        return { name: line.slice(0, i).trim(), dish: line.slice(i + 1).trim() };
-      }).filter((v) => v.name || v.dish);
-      await api(`/api/admin/meal/${id}`, { method: 'PATCH', body: { label: e.label, volunteers, adults_only: e.adults_only } });
+      const hosts = e.hosts.map((h) => ({ user_id: h.user_id, companion: h.companion || null }));
+      await api(`/api/admin/meal/${id}`, { method: 'PATCH', body: { label: e.label, description: e.description, hosts, adults_only: e.adults_only } });
       const was = meals.find((m) => m.id === id);
       const check = e.adults_only && was && !was.adults_only && was.headcount > 0;
-      setMsg(`Saved "${e.label || 'meal'}"${check ? `. ${was.headcount} already signed up without being asked their age, so check the list on the meals tab.` : ''}`);
-      await loadMeals();
-    } catch (er) { setErr(er.message); }
+      setMealNote({ id, text: `Saved${check ? `. ${was.headcount} already signed up without being asked their age, so check the names at the top of this page.` : ''}` });
+      await Promise.all([loadMeals(true, id), loadEaters()]);
+    } catch (er) { setMealNote({ id, bad: true, text: er.message }); }
   };
 
   useEffect(() => {
@@ -198,10 +237,9 @@ export default function Admin() {
     if (tab === 'users') loadUsers();
     if (tab === 'comms') loadComms();
     if (tab === 'bookings') loadBookings();
-    if (tab === 'meals') loadEaters();
+    if (tab === 'meals') { setMealNote(null); loadEaters(); loadMeals(); loadHostChoices(); }
     if (tab === 'rooms') loadRooms();
     if (tab === 'config') loadCfg();
-    if (tab === 'config') loadMeals();
   }, [tab]);
 
   const setStatus = async (id, status) => { try { await api(`/api/admin/users/${id}`, { method: 'POST', body: { status } }); await loadUsers(); } catch (e) { setErr(e.message); } };
@@ -234,6 +272,7 @@ export default function Admin() {
     };
     delete body.opens_at;
     delete body.closes_at;
+    setErr(''); setMsg('');
     try { await api('/api/admin/event/config', { method: 'PUT', body }); setMsg('Config saved'); }
     catch (e) { setErr(e.message); }
   };
@@ -326,7 +365,6 @@ export default function Admin() {
             <label>Registration opens<input type="datetime-local" value={cfg.opens_at} onChange={(e) => setCfg({ ...cfg, opens_at: e.target.value })} /></label>
             <label>Registration closes<input type="datetime-local" value={cfg.closes_at} onChange={(e) => setCfg({ ...cfg, closes_at: e.target.value })} /></label>
             <label>Lodging $/night (cents)<input type="number" value={cfg.lodging_rate_per_night_cents} onChange={(e) => setCfg({ ...cfg, lodging_rate_per_night_cents: +e.target.value })} /></label>
-            <label>Meal $/service (cents)<input type="number" value={cfg.meal_price_per_service_cents} onChange={(e) => setCfg({ ...cfg, meal_price_per_service_cents: +e.target.value })} /></label>
             <label>How to pay (shown on each member's booking)
               <textarea rows={3} placeholder="e.g. Venmo @TregoCon (Dirk), or cash at check-in" value={cfg.payment_instructions} onChange={(e) => setCfg({ ...cfg, payment_instructions: e.target.value })} />
             </label>
@@ -336,32 +374,6 @@ export default function Admin() {
           <h3>Next event</h3>
           <label>Year<input type="number" value={nextYear} onChange={(e) => setNextYear(+e.target.value)} /></label>
           <button onClick={createNext}>Create next event (copy template)</button>
-
-          <h3>Meals (labels + who's bringing what)</h3>
-          {meals.map((m) => (
-            <div key={m.id} className="mealadmin">
-              <input value={mealEdits[m.id]?.label || ''} placeholder={m.service} onChange={(e) => setMealEdits({ ...mealEdits, [m.id]: { ...mealEdits[m.id], label: e.target.value } })} />
-              <textarea rows={3} value={mealEdits[m.id]?.volunteers || ''} placeholder={"One per line: Name: dish"} onChange={(e) => setMealEdits({ ...mealEdits, [m.id]: { ...mealEdits[m.id], volunteers: e.target.value } })} />
-              {m.extra && <label className="check"><input type="checkbox" checked={!!mealEdits[m.id]?.adults_only} onChange={(e) => setMealEdits({ ...mealEdits, [m.id]: { ...mealEdits[m.id], adults_only: e.target.checked } })} /> 21+ only</label>}
-              <button onClick={() => saveMeal(m.id)}>Save</button>
-              {m.extra && <button type="button" className="ghost-danger" onClick={() => removeMeal(m)}>Remove</button>}
-            </div>
-          ))}
-          {meals.length > 0 && (
-            <form className="mealadmin" onSubmit={addMeal}>
-              <h4>Add a meal or extra</h4>
-              <p className="muted small">Members sign up for it on the Meals page, and it's counted for the cooks like any other meal. Put the day in the name.</p>
-              <label>Name<input value={newMeal.label} maxLength={60} placeholder="e.g. Friday Bloody Mary Bar" onChange={(e) => setNewMeal({ ...newMeal, label: e.target.value })} /></label>
-              <label>List it after
-                <select value={newMeal.after_service} onChange={(e) => setNewMeal({ ...newMeal, after_service: e.target.value })}>
-                  <option value="">Pick a meal…</option>
-                  {meals.filter((m) => !m.extra).map((m) => <option key={m.id} value={m.service}>{m.label}</option>)}
-                </select>
-              </label>
-              <label className="check"><input type="checkbox" checked={newMeal.adults_only} onChange={(e) => setNewMeal({ ...newMeal, adults_only: e.target.checked })} /> 21+ only (members confirm each person's age)</label>
-              <button type="submit" disabled={!newMeal.label.trim() || !newMeal.after_service}>Add meal</button>
-            </form>
-          )}
         </div>
       )}
 
@@ -477,7 +489,7 @@ export default function Admin() {
         </div>
       )}
 
-      {tab === 'meals' && (
+      {tab === 'meals' && (<>
         <div className="card">
           <h3>Meals for the cooks</h3>
           <p className="muted small">Headcounts post to the cooks' Discord channel at 9 am every Monday from four weeks before the event, then every day for the last four days, so they can shop and prep. They stop once the weekend starts. Post now any time.</p>
@@ -489,7 +501,37 @@ export default function Admin() {
             </div>
           ))}
         </div>
-      )}
+        <div className="card">
+          <h3>Meal setup</h3>
+          <p className="muted small">Members see each meal's description and hosts on the Meals page. Hosts are also named in the cooks' headcounts.</p>
+          <form className="mealprice" onSubmit={saveMealPrice}>
+            <label>Price per person ($)<input type="number" min="0" step="0.01" inputMode="decimal" value={mealPrice} onChange={(e) => setMealPrice(e.target.value)} /></label>
+            <button type="submit">Save price</button>
+          </form>
+          {mealNote?.id === 'price' && <p className={mealNote.bad ? 'err' : 'ok'} role="status">{mealNote.text}</p>}
+          {meals.map((m) => mealEdits[m.id] && (
+            <MealEditor key={m.id} meal={m} edit={mealEdits[m.id]} people={hostChoices} note={mealNote?.id === m.id ? mealNote : null}
+              onChange={(c) => { setMealNote(null); setMealEdits((prev) => ({ ...prev, [m.id]: { ...prev[m.id], ...c } })); }}
+              onSave={() => saveMeal(m.id)} onRemove={() => removeMeal(m)} />
+          ))}
+          {meals.length > 0 && (
+            <form className="mealadmin" onSubmit={addMeal}>
+              <h4>Add a meal or extra</h4>
+              <p className="muted small">Members sign up for it on the Meals page, and it's counted for the cooks like any other meal. Put the day in the name.</p>
+              <label>Name<input value={newMeal.label} maxLength={60} placeholder="e.g. Friday Bloody Mary Bar" onChange={(e) => setNewMeal({ ...newMeal, label: e.target.value })} /></label>
+              <label>List it after
+                <select value={newMeal.after_service} onChange={(e) => setNewMeal({ ...newMeal, after_service: e.target.value })}>
+                  <option value="">Pick a meal…</option>
+                  {meals.filter((m) => !m.extra).map((m) => <option key={m.id} value={m.service}>{m.label}</option>)}
+                </select>
+              </label>
+              <label className="check"><input type="checkbox" checked={newMeal.adults_only} onChange={(e) => setNewMeal({ ...newMeal, adults_only: e.target.checked })} /> 21+ only (members confirm each person's age)</label>
+              <button type="submit" disabled={!newMeal.label.trim() || !newMeal.after_service}>Add meal</button>
+              {mealNote?.id === 'new' && <p className={mealNote.bad ? 'err' : 'ok'} role="status">{mealNote.text}</p>}
+            </form>
+          )}
+        </div>
+      </>)}
 
       {tab === 'games' && <GameList />}
 

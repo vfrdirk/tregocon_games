@@ -4,6 +4,7 @@ Sessions are server-side DB rows keyed by a random token in an httpOnly
 cookie, so logout/revoke are real (delete the row). Email goes through
 app.comms (Resend); if it isn't configured, messages are logged, not sent.
 """
+import json
 import logging
 import os
 import secrets
@@ -18,7 +19,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session as DBSession
 
 from .db import get_db
-from .models import User, UserStatus, Session, Photo, Reservation, MealRSVP, GameSignup
+from .models import User, UserStatus, Session, Photo, Reservation, MealOption, MealRSVP, GameSignup
 from .names import skeleton, has_hidden_characters
 from .comms import comms, tpl_welcome_pending, tpl_approved, tpl_reset, public_url
 from .security import client_ip, AUTH_PER_IP, LOGIN_FAILS_PER_EMAIL, ACCOUNT_EMAILS_PER_ADDRESS
@@ -270,6 +271,8 @@ def _delete_user_cascade(db: DBSession, uid: int):
     db.query(Photo).filter(Photo.uploaded_by == uid).delete()
     db.query(GameSignup).filter(GameSignup.user_id == uid).delete()
     db.query(MealRSVP).filter(MealRSVP.user_id == uid).delete()
+    for m in db.query(MealOption).filter(MealOption.hosts != "[]").all():
+        m.hosts = json.dumps([h for h in json.loads(m.hosts) if h["user_id"] != uid])
     db.query(Reservation).filter(Reservation.user_id == uid).delete()
     db.query(Session).filter(Session.user_id == uid).delete()
     db.query(User).filter(User.id == uid).delete()

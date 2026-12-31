@@ -59,10 +59,11 @@ def _clean_image(raw: bytes):
 class EventConfigIn(BaseModel):
     name: str = None
     resort_name: str = None
-    event_start: str = None  # ISO
-    event_end: str = None
-    registration_opens_at: str = None  # ISO
-    registration_closes_at: str = None
+    # ISO dates. Leave one out to keep it; null or "" clears it.
+    event_start: str | None = None
+    event_end: str | None = None
+    registration_opens_at: str | None = None
+    registration_closes_at: str | None = None
     lodging_rate_per_night_cents: int = None
     meal_price_per_service_cents: int = None
     payment_instructions: str = None  # "" clears
@@ -81,14 +82,15 @@ def set_event_config(payload: EventConfigIn, user: User = Depends(get_current_us
         ev.name = payload.name
     if payload.resort_name is not None:
         ev.resort_name = payload.resort_name
-    if payload.event_start is not None:
-        ev.event_start = datetime.fromisoformat(payload.event_start)
-    if payload.event_end is not None:
-        ev.event_end = datetime.fromisoformat(payload.event_end)
-    if payload.registration_opens_at is not None:
-        ev.registration_opens_at = datetime.fromisoformat(payload.registration_opens_at)
-    if payload.registration_closes_at is not None:
-        ev.registration_closes_at = datetime.fromisoformat(payload.registration_closes_at)
+    for field, what in (("event_start", "Event start"), ("event_end", "Event end"),
+                        ("registration_opens_at", "Registration opening"),
+                        ("registration_closes_at", "Registration closing")):
+        if field in payload.model_fields_set:
+            value = getattr(payload, field)
+            try:
+                setattr(ev, field, datetime.fromisoformat(value) if value else None)
+            except ValueError:
+                raise HTTPException(status_code=422, detail=f"{what} isn't a valid date")
     if payload.lodging_rate_per_night_cents is not None:
         ev.lodging_rate_per_night = payload.lodging_rate_per_night_cents
     if payload.meal_price_per_service_cents is not None:

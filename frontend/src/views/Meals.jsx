@@ -1,6 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
 
+// Text with any web addresses in it made clickable. Only http(s) links count.
+function Linked({ text }) {
+  return text.split(/(https?:\/\/[^\s<>"]+)/i).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const url = part.replace(/[.,;:!?)\]]+$/, '');
+    return <React.Fragment key={i}><a href={url} target="_blank" rel="noopener noreferrer">{url.replace(/^https?:\/\/(www\.)?/i, '')}</a>{part.slice(url.length)}</React.Fragment>;
+  });
+}
+
 const money = (c) => `$${(c / 100).toFixed(2)}`;
 
 // Each meal lists the people in your booking as chips: tap to say who's
@@ -80,6 +89,8 @@ export default function Meals() {
                 </button>
               )}
             </div>
+            {s.description && <p className="meal-desc"><Linked text={s.description} /></p>}
+            {s.hosts?.length > 0 && <p className="muted small">Hosted by {s.hosts.map((h) => h.name).join(', ')}</p>}
             <div className="chips" role="group" aria-label={`Who's eating ${s.label}`}>
               <button type="button" className={'chip' + (c.self ? ' on' : '')} aria-pressed={c.self} disabled={saving}
                 onClick={() => toggle(s, null)}>{my.you || 'You'}</button>
@@ -88,11 +99,6 @@ export default function Meals() {
                   disabled={saving} onClick={() => toggle(s, p)}>{p}</button>
               ))}
             </div>
-            {s.volunteers && s.volunteers.length > 0 && (
-              <div className="muted small" style={{ marginTop: '.5rem' }}>
-                Bringing: {s.volunteers.map((v) => (v.dish ? `${v.name} (${v.dish})` : v.name)).join(', ')}
-              </div>
-            )}
           </div>
         );
       })}
