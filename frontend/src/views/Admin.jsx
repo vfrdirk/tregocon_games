@@ -272,6 +272,7 @@ export default function Admin() {
     };
     delete body.opens_at;
     delete body.closes_at;
+    setErr(''); setMsg('');
     try { await api('/api/admin/event/config', { method: 'PUT', body }); setMsg('Config saved'); }
     catch (e) { setErr(e.message); }
   };
