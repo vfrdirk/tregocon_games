@@ -197,8 +197,12 @@ class MealOption(Base):
     adults_only = Column(Boolean, default=False, server_default="false", nullable=False)
     label = Column(String, nullable=True)  # editable display name (e.g. "Thursday Potluck")
     price = Column(Integer, default=0)  # cents
-    # Volunteers bringing dishes: JSON list of {name, dish}
-    volunteers = Column(String, default="[]")
+    # What's being served, or a link to the recipe. Members see it; links are clickable.
+    description = Column(String, nullable=True)
+    # Who's hosting: JSON list of {user_id, companion}. companion names someone in
+    # that member's booking; null means the member themselves.
+    hosts = Column(String, default="[]", server_default="[]", nullable=False)
+    volunteers = Column(String, default="[]")  # unused since description + hosts; kept so old DBs load
     event = relationship("Event", back_populates="meal_options")
     rsvps = relationship("MealRSVP", back_populates="meal_option", cascade="all, delete-orphan")
 

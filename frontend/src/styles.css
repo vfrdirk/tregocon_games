@@ -164,6 +164,8 @@ button.choose:disabled { background:transparent; color:var(--lichen); border-col
 .meal .room-name { font-size:1.2rem; }
 .meal .badge { margin-left:.5rem; font-family:var(--sans); vertical-align:middle; }
 
+.meal-desc { white-space:pre-wrap; overflow-wrap:anywhere; }
+
 /* ---------- admin ---------- */
 .booking { border-top:1px solid var(--moss); padding:.7rem 0; }
 .admin-search { margin:.2rem 0 .6rem; }
@@ -182,7 +184,10 @@ button.ghost-danger { background:transparent; color:var(--ember); border-color:v
 .roomedit { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; margin:.4rem 0; }
 .roomedit input { flex:1 1 160px; } .roomedit select { width:auto; }
 .mealadmin { display:flex; flex-direction:column; gap:.3rem; margin:.6rem 0; padding:.6rem; border:1px solid var(--moss); border-radius:var(--r-ctl); }
-.mealadmin input { font-weight:700; }
+.mealadmin .chips { margin:.1rem 0; }
+.mealadmin .chip { min-height:40px; padding:.3rem .8rem; }
+.mealprice { display:flex; flex-wrap:wrap; align-items:flex-end; gap:.5rem; margin-bottom:.8rem; }
+.mealprice label { flex:1 1 200px; margin:0; } .mealprice input, .mealprice button { margin:.3rem 0 0; }
 .mealadmin .check { display:flex; align-items:center; gap:.5rem; }
 .mealadmin .check input { flex-shrink:0; }
 

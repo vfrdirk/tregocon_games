@@ -13,7 +13,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session as DBSession
 
 from .db import get_db
@@ -22,7 +22,7 @@ from .models import (
     Reservation, PaymentStatus, MEAL_SERVICES,
 )
 from .auth import get_current_user
-from .lodging import active_event  # reuse
+from .lodging import active_event, get_companions, get_bunk_companions  # reuse
 from .comms import comms
 from .timeutil import event_now
 
@@ -54,6 +54,20 @@ def meal_order(m: MealOption):
 def sorted_meals(db: DBSession, ev: Event):
     return sorted(db.query(MealOption).filter(MealOption.event_id == ev.id).all(), key=meal_order)
 
+
+MAX_HOSTS = 8
+
+
+def meal_hosts(db: DBSession, m: MealOption):
+    """The meal's hosts with their current names. Hosts whose account is gone drop off."""
+    out = []
+    for h in json.loads(m.hosts or "[]") or []:
+        u = db.get(User, h["user_id"])
+        if u:
+            out.append({"user_id": u.id, "companion": h.get("companion"), "name": h.get("companion") or u.display_name})
+    return out
+
+
 router = APIRouter(prefix="/api/meals", tags=["meals"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin-meals"])
 
@@ -72,28 +86,68 @@ def meal_list(user: User = Depends(get_current_user), db: DBSession = Depends(ge
                      "label": meal_label(m), "extra": bool(m.after_service),
                      "adults_only": bool(m.adults_only),
                      "price_cents": m.price, "headcount": cnt,
-                     "volunteers": json.loads(m.volunteers or "[]")})
+                     "description": m.description or "", "hosts": meal_hosts(db, m)})
     return {"event": {"year": ev.year, "meal_price_per_service_cents": ev.meal_price_per_service}, "services": out}
 
 
+def host_choices(db: DBSession, ev: Event):
+    """Everyone who can be picked as a host: approved members, then the people in their bookings."""
+    members = db.query(User).filter(User.status.in_([UserStatus.approved, UserStatus.admin])).all()
+    names = {u.id: u.display_name for u in members}
+    out = [{"user_id": u.id, "companion": None, "name": u.display_name}
+           for u in sorted(members, key=lambda u: u.display_name.lower())]
+    guests = []
+    for r in db.query(Reservation).filter(Reservation.event_id == ev.id).all():
+        if r.user_id in names:
+            guests += [{"user_id": r.user_id, "companion": c, "name": c, "with": names[r.user_id]}
+                       for c in dict.fromkeys(get_companions(r) + get_bunk_companions(r))]
+    return out + sorted(guests, key=lambda g: g["name"].lower())
+
+
+@admin_router.get("/meals/host-choices")
+def admin_host_choices(user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    if user.status != UserStatus.admin:
+        raise HTTPException(status_code=403, detail="Admin only")
+    ev = active_event(db)
+    return {"people": host_choices(db, ev) if ev else []}
+
+
+class HostIn(BaseModel):
+    user_id: int
+    companion: str | None = None
+
+
+class MealEditIn(BaseModel):
+    label: str | None = None
+    adults_only: bool | None = None
+    description: str | None = Field(None, max_length=1000)
+    hosts: list[HostIn] | None = Field(None, max_length=MAX_HOSTS)
+
+
 @admin_router.patch("/meal/{meal_id}")
-def edit_meal(meal_id: int, payload: dict, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+def edit_meal(meal_id: int, payload: MealEditIn, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
     if user.status != UserStatus.admin:
         raise HTTPException(status_code=403, detail="Admin only")
     m = db.query(MealOption).filter(MealOption.id == meal_id).first()
     if not m:
         raise HTTPException(status_code=404, detail="Meal not found")
-    if "label" in payload:
-        m.label = (payload["label"] or "").strip() or None
-    if "adults_only" in payload and m.after_service:
-        m.adults_only = bool(payload["adults_only"])
-    if "volunteers" in payload and isinstance(payload["volunteers"], list):
-        # sanitize: list of {name, dish}
-        clean = [{"name": str(v.get("name", "")), "dish": str(v.get("dish", ""))}
-                 for v in payload["volunteers"] if v.get("name") or v.get("dish")]
-        m.volunteers = json.dumps(clean)
+    if payload.label is not None:
+        m.label = payload.label.strip() or None
+    if payload.adults_only is not None and m.after_service:
+        m.adults_only = payload.adults_only
+    if payload.description is not None:
+        m.description = payload.description.strip() or None
+    if payload.hosts is not None:
+        # Someone already hosting stays allowed even if they've since left the booking.
+        allowed = {(h["user_id"], h["companion"]) for h in host_choices(db, m.event) + meal_hosts(db, m)}
+        picked = list(dict.fromkeys((h.user_id, h.companion) for h in payload.hosts))
+        if any(p not in allowed for p in picked):
+            raise HTTPException(status_code=422, detail="One of those hosts isn't a member or in a booking. "
+                                                        "Refresh the page and pick again.")
+        m.hosts = json.dumps([{"user_id": u, "companion": c} for u, c in picked])
     db.commit()
-    return {"status": "ok", "id": m.id, "label": m.label, "volunteers": json.loads(m.volunteers or "[]")}
+    return {"status": "ok", "id": m.id, "label": m.label, "description": m.description or "",
+            "hosts": meal_hosts(db, m)}
 
 
 class MealIn(BaseModel):
@@ -263,7 +317,7 @@ class PaymentIn(BaseModel):
 
 
 class MealPriceIn(BaseModel):
-    price_cents: int
+    price_cents: int = Field(ge=0)
 
 
 @admin_router.post("/payment")
@@ -331,8 +385,9 @@ def headcount_text(db: DBSession, ev: Event) -> str:
     for m in sorted_meals(db, ev):
         rows = db.query(MealRSVP).filter(MealRSVP.meal_option_id == m.id).all()
         n = sum(eaters(r) for r in rows)
-        vols = [v.get("dish") or v.get("name") for v in json.loads(m.volunteers or "[]") if v.get("dish") or v.get("name")]
-        lines.append(f"\u2022 {cook_label(m)}: **{n}**" + (f" (bringing: {', '.join(vols)})" if vols else ""))
+        hosts = [h["name"] for h in meal_hosts(db, m)]
+        who = ", ".join(hosts[:4]) + (f" +{len(hosts) - 4}" if len(hosts) > 4 else "")
+        lines.append(f"\u2022 {cook_label(m)}: **{n}**" + (f" (host{'s' if len(hosts) > 1 else ''}: {who})" if hosts else ""))
     notes = [(r.user.display_name, r.dietary_notes) for r in
              db.query(Reservation).filter(Reservation.event_id == ev.id, Reservation.dietary_notes.isnot(None)).all()
              if (r.dietary_notes or "").strip()]

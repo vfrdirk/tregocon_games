@@ -29,6 +29,8 @@ def get_db():
 # no locks at all; when an ALTER is needed it gives up after lock_timeout
 # instead of queueing every other query behind it.
 _PG_COLUMNS = [
+    ("meal_options", "description", "ALTER TABLE meal_options ADD COLUMN description VARCHAR"),
+    ("meal_options", "hosts", "ALTER TABLE meal_options ADD COLUMN hosts VARCHAR NOT NULL DEFAULT '[]'"),
     ("meal_options", "after_service", "ALTER TABLE meal_options ADD COLUMN after_service VARCHAR"),
     ("meal_options", "adults_only", "ALTER TABLE meal_options ADD COLUMN adults_only BOOLEAN NOT NULL DEFAULT FALSE"),
     ("reservations", "dietary_notes", "ALTER TABLE reservations ADD COLUMN dietary_notes VARCHAR"),
@@ -44,9 +46,16 @@ _PG_COLUMNS = [
     ("users", "last_login_at", "ALTER TABLE users ADD COLUMN last_login_at TIMESTAMP"),
     ("users", "approval_emailed_at", "ALTER TABLE users ADD COLUMN approval_emailed_at TIMESTAMP"),
 ]
-# Run once, right after the column is added: anyone with a session or any
-# activity has signed in at some point, even though logins weren't recorded.
+# Run once, right after the column is added.
 _PG_BACKFILL = {
+    # Keep what was typed in the old "who's bringing what" box, one "Name: dish" per line.
+    ("meal_options", "description"): (
+        "UPDATE meal_options SET description = (SELECT NULLIF(string_agg("
+        "concat_ws(': ', NULLIF(v->>'name', ''), NULLIF(v->>'dish', '')), chr(10)), '')"
+        " FROM json_array_elements(volunteers::json) v)"
+        " WHERE COALESCE(volunteers, '') NOT IN ('', '[]')"),
+    # Anyone with a session or any activity has signed in at some point, even
+    # though logins weren't recorded.
     ("users", "last_login_at"): (
         "UPDATE users SET last_login_at = now() WHERE last_login_at IS NULL AND ("
         " id IN (SELECT user_id FROM sessions) OR id IN (SELECT user_id FROM reservations)"
