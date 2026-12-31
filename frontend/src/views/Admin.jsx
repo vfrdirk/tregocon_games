@@ -223,9 +223,12 @@ export default function Admin() {
   const saveMeal = async (id) => {
     try {
       const e = mealEdits[id];
-      const hosts = e.hosts.map((h) => ({ user_id: h.user_id, companion: h.companion || null }));
-      await api(`/api/admin/meal/${id}`, { method: 'PATCH', body: { label: e.label, description: e.description, hosts, adults_only: e.adults_only } });
       const was = meals.find((m) => m.id === id);
+      const hosts = e.hosts.map((h) => ({ user_id: h.user_id, companion: h.companion || null }));
+      const body = { label: e.label, hosts, adults_only: e.adults_only };
+      // Hosts can edit the description too, so only send it if it was changed here.
+      if (e.description !== (was?.description || '')) body.description = e.description;
+      await api(`/api/admin/meal/${id}`, { method: 'PATCH', body });
       const check = e.adults_only && was && !was.adults_only && was.headcount > 0;
       setMealNote({ id, text: `Saved${check ? `. ${was.headcount} already signed up without being asked their age, so check the names at the top of this page.` : ''}` });
       await Promise.all([loadMeals(true, id), loadEaters()]);
@@ -503,7 +506,7 @@ export default function Admin() {
         </div>
         <div className="card">
           <h3>Meal setup</h3>
-          <p className="muted small">Members see each meal's description and hosts on the Meals page. Hosts are also named in the cooks' headcounts.</p>
+          <p className="muted small">Members see each meal's description and hosts on the Meals page. Hosts can edit their own meal's description there, and they're named in the cooks' headcounts.</p>
           <form className="mealprice" onSubmit={saveMealPrice}>
             <label>Price per person ($)<input type="number" min="0" step="0.01" inputMode="decimal" value={mealPrice} onChange={(e) => setMealPrice(e.target.value)} /></label>
             <button type="submit">Save price</button>

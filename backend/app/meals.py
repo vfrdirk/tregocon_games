@@ -82,12 +82,34 @@ def meal_list(user: User = Depends(get_current_user), db: DBSession = Depends(ge
     for m in sorted_meals(db, ev):
         rows = db.query(MealRSVP).filter(MealRSVP.meal_option_id == m.id).all()
         cnt = sum(eaters(r) for r in rows)
+        hosts = meal_hosts(db, m)
         out.append({"id": m.id, "service": m.service,
                      "label": meal_label(m), "extra": bool(m.after_service),
                      "adults_only": bool(m.adults_only),
                      "price_cents": m.price, "headcount": cnt,
-                     "description": m.description or "", "hosts": meal_hosts(db, m)})
+                     "description": m.description or "", "hosts": hosts,
+                     "can_edit": any(h["user_id"] == user.id for h in hosts)})
     return {"event": {"year": ev.year, "meal_price_per_service_cents": ev.meal_price_per_service}, "services": out}
+
+
+class DescriptionIn(BaseModel):
+    description: str = Field(max_length=1000)
+
+
+@router.put("/{meal_id}/description")
+def edit_description(meal_id: int, payload: DescriptionIn, user: User = Depends(get_current_user), db: DBSession = Depends(get_db)):
+    """A host describes their own meal. When the host is someone in a member's
+    booking, that member edits it. Everything else about a meal is organizer-only."""
+    ev = active_event(db)
+    m = db.query(MealOption).filter(MealOption.id == meal_id).first()
+    if not ev or not m or m.event_id != ev.id:
+        raise HTTPException(status_code=404, detail="Meal not found")
+    is_host = user.status == UserStatus.approved and any(h["user_id"] == user.id for h in meal_hosts(db, m))
+    if user.status != UserStatus.admin and not is_host:
+        raise HTTPException(status_code=403, detail="Only this meal's hosts and organizers can edit its description")
+    m.description = payload.description.strip() or None
+    db.commit()
+    return {"status": "ok", "description": m.description or ""}
 
 
 def host_choices(db: DBSession, ev: Event):

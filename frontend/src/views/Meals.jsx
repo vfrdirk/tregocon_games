@@ -10,6 +10,45 @@ function Linked({ text }) {
   });
 }
 
+// The meal's description. Its hosts can edit it right here.
+function Description({ meal, onSaved }) {
+  const [draft, setDraft] = useState(null); // null = not editing
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true); setErr('');
+    try {
+      const r = await api(`/api/meals/${meal.id}/description`, { method: 'PUT', body: { description: draft } });
+      onSaved(r.description); setDraft(null);
+    } catch (er) { setErr(er.message); } finally { setBusy(false); }
+  };
+  if (draft !== null) {
+    return (
+      <form onSubmit={save}>
+        <label>Description or recipe link
+          <textarea rows={4} maxLength={1000} autoFocus value={draft} placeholder="What's being served, or paste a link to the recipe" onChange={(e) => setDraft(e.target.value)} />
+        </label>
+        {err && <p className="err" role="alert">{err}</p>}
+        <div className="btnrow">
+          <button type="submit" className="small-btn" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+          <button type="button" className="secondary small-btn" disabled={busy} onClick={() => { setDraft(null); setErr(''); }}>Cancel</button>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <>
+      {meal.description && <p className="meal-desc"><Linked text={meal.description} /></p>}
+      {meal.can_edit && (
+        <button type="button" className="linklike small" aria-label={`${meal.description ? 'Edit' : 'Add'} the description for ${meal.label}`} onClick={() => setDraft(meal.description || '')}>
+          {meal.description ? 'Edit description' : "You're hosting: add a description or recipe link"}
+        </button>
+      )}
+    </>
+  );
+}
+
 const money = (c) => `$${(c / 100).toFixed(2)}`;
 
 // Each meal lists the people in your booking as chips: tap to say who's
@@ -89,7 +128,7 @@ export default function Meals() {
                 </button>
               )}
             </div>
-            {s.description && <p className="meal-desc"><Linked text={s.description} /></p>}
+            <Description meal={s} onSaved={(description) => setList((l) => ({ ...l, services: l.services.map((x) => (x.id === s.id ? { ...x, description } : x)) }))} />
             {s.hosts?.length > 0 && <p className="muted small">Hosted by {s.hosts.map((h) => h.name).join(', ')}</p>}
             <div className="chips" role="group" aria-label={`Who's eating ${s.label}`}>
               <button type="button" className={'chip' + (c.self ? ' on' : '')} aria-pressed={c.self} disabled={saving}
